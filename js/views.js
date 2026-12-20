@@ -1,6 +1,7 @@
 /* Page views. Songs side: home, liked, playlists. Videos side: videos home, liked videos, watch later.
    Shared: search (Songs / Videos / Playlists tabs), library, history, queue. */
-import { $, ic, esc, grad, hue, debounce } from './util.js';
+import { $, ic, esc, grad, hue, debounce, ago } from './util.js';
+import { plNames, plSorts } from './library.js';
 import { S, isLiked, persist, songsOnly, videosOnly } from './state.js';
 import { trending, searchTracks, searchPlaylists, playlistTracks } from './api.js';
 import { row, vcard, rowsHtml, carHtml, vgridHtml, vcarHtml, skel, mosaic, totalDur, setTint, apiFail, moodTiles, empty, VCATS } from './render.js';
@@ -120,7 +121,7 @@ export const Views = {
       const songs = f === 'songs';
       const { tracks, next } = await searchTracks(q, { songs }); if (!tokCheck()) return;
       if (!tracks.length) { $('#sr').innerHTML = empty('search', `No playable ${songs ? 'songs' : 'videos'} for “${esc(q)}”. Try different words${songs ? ' or the Videos tab' : ''}.`); return; }
-      $('#sr').innerHTML = `<div class="acts" style="margin-top:0"><button class="pbtn" data-playall="sr" title="Play all">${ic('play')}</button><button class="btn sec" data-shufall="sr">${ic('shuffle')}Shuffle</button><button class="btn sec" data-addall="sr">${ic('pladd')}Save all</button><span class="muted">${tracks.length}${next ? '+' : ''} ${songs ? 'songs' : 'videos'}</span></div>
+      $('#sr').innerHTML = `<div class="acts" style="margin-top:0"><button class="pbtn" data-playall="sr" title="Play all">${ic('play')}</button><button class="btn sec" data-shufall="sr">${ic('shuffle')}Shuffle</button><button class="btn sec" data-addall="sr">${ic('pladd')}Save all</button>${songs ? `<button class="btn sec" data-act="selmode">${ic('check')}Select</button>` : ''}<span class="muted">${tracks.length}${next ? '+' : ''} ${songs ? 'songs' : 'videos'}</span></div>
         <div id="srl">${songs ? rowsHtml(tracks, 'sr') : vgridHtml(tracks, 'sr')}</div>${next ? '<button class="loadmore" id="more">Load more</button>' : ''}`;
       S.hooks.reveal($('#sr'));
       let nt = next; const more = $('#more');
@@ -144,11 +145,12 @@ export const Views = {
   /* ---------------- LIBRARY ---------------- */
   library(el) {
     setTint(280);
-    const names = Object.keys(S.playlists), ls = songsOnly(S.likes).length, lv = videosOnly(S.likes).length;
+    const names = plNames(), ls = songsOnly(S.likes).length, lv = videosOnly(S.likes).length, sortName = plSorts[S.prefs.plsort || 'recent'];
     const big = (href, bg, icon, title, sub) => `<a class="card pl" href="${href}"><div class="im big-ic" style="background:${bg}">${ic(icon)}</div><div class="ct">${title}</div><div class="ca">${sub}</div></a>`;
     el.innerHTML = `<h1>Your Library</h1><div class="acts" style="margin-top:0"><button class="btn" data-act="newpl">${ic('plus')}New playlist</button><button class="btn sec" data-act="impyt">Import from YouTube</button><button class="btn sec" data-act="export">Export backup</button><label class="btn sec" style="cursor:pointer">Restore backup<input type="file" id="impf" accept=".json" hidden></label></div>
-      <h2>Songs</h2><div class="grid">${big('#/liked', LIKED_BG, 'heartf', 'Liked Songs', ls + ' songs')}
-        ${names.map(n => `<a class="card pl" href="#/playlist/${encodeURIComponent(n)}"><div class="im">${S.playlists[n][0] ? `<img src="${S.playlists[n][0].art}" alt="">` : `<div class="big-ic" style="background:${grad(n)}">${ic('note')}</div>`}</div><div class="ct">${esc(n)}</div><div class="ca">${S.playlists[n].length} tracks</div></a>`).join('')}</div>
+      <h2>Songs ${names.length > 1 ? `<button class="btn sec sm plsortb" data-plsort>${ic('sort')}${sortName}</button>` : ''}</h2><div class="grid">${big('#/liked', LIKED_BG, 'heartf', 'Liked Songs', ls + ' songs')}
+        ${names.map(n => { const m = S.plmeta[n] || {}; return `<a class="card pl" href="#/playlist/${encodeURIComponent(n)}"><div class="im">${S.playlists[n][0] ? `<img src="${S.playlists[n][0].art}" alt="">` : `<div class="big-ic" style="background:${grad(n)}">${ic('note')}</div>`}<button class="ib plm" data-act="plmenu" data-pl="${esc(n)}" title="More">${ic('more')}</button></div><div class="ct">${esc(n)}</div><div class="ca">${S.playlists[n].length} songs${m.p ? ' · played ' + ago(new Date(m.p).toISOString()) : ''}</div></a>`; }).join('')}
+        <button class="card pl newpl" data-act="newpl"><div class="im big-ic">${ic('plus')}</div><div class="ct">New playlist</div><div class="ca">Make another</div></button></div>
       <h2>Videos</h2><div class="grid">${big('#/likedv', VLIKED_BG, 'heartf', 'Liked videos', lv + ' videos')}${big('#/later', LATER_BG, 'clock', 'Watch later', S.later.length + ' videos')}${big('#/history?k=videos', grad('hist'), 'clock', 'Watch history', videosOnly(S.history).length + ' videos')}</div>
       ${S.history.length ? `<h2>Recently played <a href="#/history">Show all</a></h2>${rowsHtml(songsOnly(S.history).slice(0, 8), 'lh')}` : ''}`;
     $('#impf').onchange = e => e.target.files[0] && S.hooks.importFile(e.target.files[0]);
@@ -263,8 +265,8 @@ function list(el, o) {
   killSortables(); setTint(hue(o.title));
   if (plView.key !== o.title) plView = { key: o.title, sort: 'custom', q: '' };
   const tracks = o.tracks;
-  el.innerHTML = `<div class="hero">${o.bg ? `<div class="cover big-ic" style="background:${o.bg}">${ic(o.later ? 'clock' : 'heartf')}</div>` : mosaic(tracks)}<div><small>${o.label}</small><h1>${esc(o.title)}</h1><div class="muted">${tracks.length} ${o.grid ? 'videos' : 'tracks'} ${totalDur(tracks) ? '· ' + totalDur(tracks) : ''}</div></div></div>
-    <div class="acts"><button class="pbtn" data-playall="pl" ${tracks.length ? '' : 'disabled'}>${ic('play')}</button>${o.pl ? `<button class="btn" data-addsongs="${esc(o.pl)}">${ic('plus')}Add songs</button>` : ''}<button class="btn sec" data-shufall="pl">${ic('shuffle')}Shuffle</button><button class="btn sec" data-queueall="pl" title="Add all to queue">${ic('queue')}Queue all</button>${o.pl ? `<button class="ib" data-act="renamepl" title="Rename">${ic('edit')}</button><button class="ib" data-act="delpl" title="Delete playlist">${ic('trash')}</button>` : ''}
+  el.innerHTML = `<div class="hero">${o.bg ? `<div class="cover big-ic" style="background:${o.bg}">${ic(o.later ? 'clock' : 'heartf')}</div>` : mosaic(tracks)}<div><small>${o.label}</small><h1>${esc(o.title)}</h1><div class="muted">${tracks.length} ${o.grid ? 'videos' : 'songs'} ${totalDur(tracks) ? '· ' + totalDur(tracks) : ''}${o.pl && S.plmeta[o.pl]?.u ? ` · updated ${ago(new Date(S.plmeta[o.pl].u).toISOString())}` : ''}</div></div></div>
+    <div class="acts"><button class="pbtn" data-playall="pl" ${tracks.length ? '' : 'disabled'}>${ic('play')}</button>${o.pl ? `<button class="btn" data-addsongs="${esc(o.pl)}">${ic('plus')}Add songs</button>` : ''}<button class="btn sec" data-shufall="pl">${ic('shuffle')}Shuffle</button><button class="btn sec" data-queueall="pl" title="Add all to queue">${ic('queue')}Queue all</button>${!o.grid && tracks.length > 1 ? `<button class="btn sec" data-act="selmode" title="Select songs">${ic('check')}Select</button>` : ''}${o.pl ? `<button class="ib wide-only" data-act="renamepl" title="Rename">${ic('edit')}</button><button class="ib wide-only" data-act="delpl" title="Delete playlist">${ic('trash')}</button><button class="ib" data-act="plmenu" title="More">${ic('more')}</button>` : ''}
       ${tracks.length > 3 ? `<span class="grow"></span><label class="find">${ic('search')}<input id="plq" placeholder="Find in ${o.grid ? 'list' : 'playlist'}" value="${esc(plView.q)}"></label><button class="btn sec sm" id="plsort">${ic('tune')}${SORTS.find(s => s[0] === plView.sort)[1]}</button>` : ''}</div>
     <div id="pll"></div>`;
   S.LISTS.__pl = o.pl;

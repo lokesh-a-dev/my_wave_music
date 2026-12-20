@@ -25,7 +25,7 @@ function renderSide() {
     item('#/liked', box('linear-gradient(135deg,#6d28d9,#22d3ee)', 'heartf'), 'Liked Songs', `Playlist · ${songsOnly(S.likes).length} songs`) +
     item('#/likedv', box('linear-gradient(135deg,#e11d48,#f59e0b)', 'heartf'), 'Liked videos', `Videos · ${videosOnly(S.likes).length}`) +
     item('#/later', box('linear-gradient(135deg,#0ea5e9,#10b981)', 'clock'), 'Watch later', `Videos · ${S.later.length}`) +
-    names.map(n => item('#/playlist/' + encodeURIComponent(n), S.playlists[n][0] ? `<img class="cv" src="${S.playlists[n][0].art}" alt="" loading="lazy">` : box(grad(n), 'note'), n, `Playlist · ${S.playlists[n].length}`)).join('');
+    Lib.plNames().map(n => item('#/playlist/' + encodeURIComponent(n), S.playlists[n][0] ? `<img class="cv" src="${S.playlists[n][0].art}" alt="" loading="lazy">` : box(grad(n), 'note'), n, `Playlist · ${S.playlists[n].length}`)).join('');
 }
 
 /* ---------- Songs / Videos mode ---------- */
@@ -61,6 +61,7 @@ function route(refresh) {
   const tok = ++routeTok, el = $('#view'), top = el.scrollTop;
   closeMenu(); closeModal(); S.LISTS = {};
   TV.beforeRoute();   // live TV keeps playing in the mini player while the page changes
+  Lib.selExit();
   if (name === 'tv' || name === 'movies') setMode('tv');
   else if (VIDEO_ROUTES.includes(name) || (name === 'search' && params.get('f') === 'videos') || (name === 'history' && params.get('k') === 'videos') || (name === 'ytpl' && params.get('v') === '1')) setMode('videos');
   else if (['home', 'liked', 'playlist'].includes(name) || (name === 'search' && params.get('f') && params.get('f') !== 'videos') || name === 'history') setMode('songs');
@@ -77,7 +78,7 @@ function route(refresh) {
 }
 addEventListener('hashchange', () => route());
 Object.assign(S.hooks, {
-  pauseYT: P.pauseForTV, tvStopped: P.resync, ytPlaying: () => TV.active() && TV.stop(), bgStopped: () => { if (LS.get('bgtip', 0) > Date.now() - 864e5) return; LS.set('bgtip', Date.now()); toast(isBrave() ? 'Music stopped when the screen went off: turn on Brave’s Background play' : 'Music stopped when the screen went off', { label: 'Fix this', fn: bgHelp }); }, ytStarting: () => TV.active() && TV.stop(), tvActive: () => TV.active(),
+  pauseYT: P.pauseForTV, tvStopped: P.resync, ytPlaying: () => TV.active() && TV.stop(), bgStopped: () => { if (LS.get('bgtip', 0) > Date.now() - 864e5) return; LS.set('bgtip', Date.now()); toast(isBrave() ? 'Music stopped when the screen went off: turn on Brave’s Background play' : 'Music stopped when the screen went off', { label: 'Fix this', fn: bgHelp }); }, ytStarting: () => TV.active() && TV.stop(), playList: (l, shuf) => { if (shuf) P.forceShuffle(); P.playFrom(l, shuf ? Math.floor(Math.random() * l.length) : 0); }, queueAll: l => P.queueAddAll(l), tvActive: () => TV.active(),
   refresh: () => route(true), side: renderSide, marked: markCurrent, toastErr: e => toast(errMsg(e)), importFile: f => Lib.importData(f),
   reveal, segInd, closeNP: P.closeNP, menu: openMenu, errText: e => errMsg(e),
 });
@@ -176,30 +177,25 @@ function shortcuts() {
 const ACTIONS = {
   play: P.toggle, next: () => P.next(false), prev: P.prev, shuffle: P.toggleShuffle, repeat: P.cycleRepeat,
   'np-open': () => P.openNP(), 'np-close': P.closeNP, 'np-lyrics': () => P.openNP('lyrics'), 'np-video': () => P.toggleVideoView(), vfs: () => P.videoFullscreen(), langs: () => langsDialog(), stop: P.stopPlayer, skipb: () => P.seekBy(-10), skipf: () => P.seekBy(10), 'np-queue': () => { P.closeNP(); location.hash = '#/queue'; },
-  mute: P.toggleMute, newpl: () => Lib.newPlaylist(), impyt: Lib.importYT, export: Lib.exportData, theme: toggleTheme,
+  mute: P.toggleMute, newpl: () => Lib.newPlaylist(n => { location.hash = '#/playlist/' + encodeURIComponent(n); setTimeout(() => Lib.addSongsDialog(n), 350); }), impyt: Lib.importYT, export: Lib.exportData, theme: toggleTheme,
   clearhist: () => confirmBox('Clear history?', 'Your play history on this device will be removed.', () => { S.history = []; persist(); route(true); }, 'Clear'),
-  delpl: () => {
-    const n = S.LISTS.__pl, l = S.playlists[n];
-    confirmBox('Delete playlist?', `“${n}” will be removed from this device.`, () => {
-      delete S.playlists[n]; persist(); location.hash = '#/library';
-      toast('Playlist deleted', { label: 'Undo', fn: () => { S.playlists[n] = l; persist(); renderSide(); location.hash = '#/playlist/' + encodeURIComponent(n); } });
-    });
-  },
-  renamepl: () => {
-    const n = S.LISTS.__pl;
-    askText('Rename playlist', 'Name', v => {
-      if (v !== n && S.playlists[v]) return toast('Name already exists');
-      const l = S.playlists[n]; delete S.playlists[n]; S.playlists[v] = l; persist(); location.hash = '#/playlist/' + encodeURIComponent(v);
-    }, n);
-  },
+  delpl: () => Lib.deletePl(S.LISTS.__pl),
+  renamepl: () => Lib.renamePl(S.LISTS.__pl),
 };
 document.addEventListener('click', e => {
   const act = e.target.closest('[data-act]'), r = e.target.closest('.row'), c = e.target.closest('.card[data-ctx],.vcard[data-ctx]');
+  if (Lib.selecting() && r && r.closest('#view') && !e.target.closest('[data-act=menu]')) {   // select mode: taps pick songs
+    e.preventDefault(); if (r.dataset.lp) { delete r.dataset.lp; return; } Lib.selToggle(r); return;
+  }
   if (act) {
     const a = act.dataset.act;
     if (/^(play|next|prev|skipb|skipf)$/.test(a)) press(act);
     if (a === 'like' && r) { const t = findTrack(r); if (t) Lib.toggleLike(t, act); return; }
     if (a === 'like-cur') { if (S.cur) Lib.toggleLike(S.cur, act); return; }
+    if (a === 'pladd' && (r || c)) { const t = findTrack(r || c); if (t) Lib.pickPlaylist(t); return; }
+    if (a === 'pladd-cur') { if (S.cur) Lib.pickPlaylist(S.cur); else toast('Play a song first'); return; }
+    if (a === 'selmode') { Lib.selStart(); return; }
+    if (a === 'plmenu') { e.preventDefault(); e.stopPropagation(); Lib.plMenu(act.dataset.pl || S.LISTS.__pl, act); return; }
     if (a === 'menu' && (r || c)) { menuFor(r || c, act); return; }
     if (a === 'menu-cur') { if (S.cur) Lib.trackMenu(S.cur, act); return; }
     if (a === 'sync') { Sync.click(act); return; }
@@ -214,13 +210,15 @@ document.addEventListener('click', e => {
     return;
   }
   const pa = e.target.closest('[data-playall]');
-  if (pa) { e.preventDefault(); press(pa); const l = S.LISTS[pa.dataset.playall]; if (l?.length) P.playFrom(l, 0); return; }
+  if (pa) { e.preventDefault(); press(pa); const l = S.LISTS[pa.dataset.playall]; if (l?.length) { P.playFrom(l, 0); if (pa.dataset.playall === 'pl' && S.LISTS.__pl) Lib.touchPl(S.LISTS.__pl, 'p'); } return; }
   const sa = e.target.closest('[data-shufall]');
   if (sa) { const l = S.LISTS[sa.dataset.shufall]; if (l?.length) { P.forceShuffle(); P.playFrom(l, Math.floor(Math.random() * l.length)); } return; }
   const qa = e.target.closest('[data-queueall]');
   if (qa) { const l = S.LISTS[qa.dataset.queueall]; if (l?.length) { flyTo($('#pll img') ? $('#pll .row,#pll .vcard') : null); P.queueAddAll(l); } return; }
   const aa = e.target.closest('[data-addall]');
   if (aa) { const l = S.LISTS[aa.dataset.addall]; if (l?.length) Lib.pickPlaylist(null, l); return; }
+  const ps = e.target.closest('[data-plsort]');
+  if (ps) { openMenu(ps, Object.entries(Lib.plSorts).map(([k, n]) => ({ label: n, cur: (S.prefs.plsort || 'recent') === k, fn: () => { S.prefs.plsort = k; persist(true); renderSide(); route(true); } })), { title: 'Sort playlists' }); return; }
   const as = e.target.closest('[data-addsongs]');
   if (as) { Lib.addSongsDialog(as.dataset.addsongs); return; }
   const sv = e.target.closest('[data-savepl]');
@@ -270,6 +268,7 @@ $('#view').addEventListener('scroll', () => $('#top').classList.toggle('scrolled
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if ($('#modalbd')) return closeModal(); if ($('#layer .menu')) return closeMenu();
+    if (Lib.selecting()) return Lib.selExit();
     if ($('#sugg.show')) return hideSugg(); if (P.isVFull()) return P.videoFullscreen(false); if (P.isNPOpen()) return P.closeNP();
   }
   if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== 'range') return;
@@ -296,6 +295,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'f' && e.shiftKey) P.videoFullscreen();
   else if (k === 'f') P.isNPOpen() ? P.closeNP() : P.openNP();
   else if (k === 'q') location.hash = '#/queue';
+  else if (k === 'a') { if (S.cur) Lib.pickPlaylist(S.cur); }
   else if (k === 'g') location.hash = { songs: '#/videos', videos: '#/tv', tv: '#/home' }[S.mode] || '#/home';
   else if (k === '/') { e.preventDefault(); $('#gq').focus(); }
   else if (k === '?') shortcuts();

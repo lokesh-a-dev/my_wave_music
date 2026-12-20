@@ -15,6 +15,7 @@ export function row(t, ctx, i, o = {}) {
     <div style="min-width:0"><div class="t">${esc(t.title)}</div><div class="a" data-artist="${esc(t.artist)}">${esc(t.artist)}${t.v && t.views ? ` · ${views(t.views)}` : ''}</div></div>
     <div class="du">${t.dur ? fmt(t.dur) : ''}</div>
     <button class="ib like-btn ${liked ? 'liked' : ''}" data-act="like" title="Like">${ic(liked ? 'heartf' : 'heart')}</button>
+    <button class="ib pl-btn" data-act="pladd" title="Save to playlist">${ic('pladd')}</button>
     <button class="ib" data-act="menu" title="More">${ic('more')}</button>
   </div>`;
 }

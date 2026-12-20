@@ -17,6 +17,7 @@ export const S = {
   recent: LS.get('recent', []),
   later: LS.get('later', []),          // "Watch later" videos
   plays: LS.get('plays', {}),          // id -> { n, t: track }
+  plmeta: LS.get('plmeta', {}),        // playlist name -> { c: created, u: updated, p: last played }
   prefs: mixPrefs({ theme: 'dark', bg: true, autoplay: true, dynamic: true, ...LS.get('prefs', {}) }),
   updatedAt: LS.get('updatedAt', 0),
   mode: 'songs',                       // which side of the app is showing: songs | videos
@@ -37,7 +38,7 @@ function mixPrefs(p) {
 
 export function persist(quiet) {
   if (!quiet) { S.updatedAt = Date.now(); LS.set('updatedAt', S.updatedAt); }
-  for (const k of ['likes', 'playlists', 'history', 'recent', 'later', 'plays', 'prefs']) LS.set(k, S[k]);
+  for (const k of ['likes', 'playlists', 'history', 'recent', 'later', 'plays', 'prefs', 'plmeta']) LS.set(k, S[k]);
   if (!quiet) S.hooks.push();
 }
 export const isLiked = t => S.likes.some(l => l.id === t.id);

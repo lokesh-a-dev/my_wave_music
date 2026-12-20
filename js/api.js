@@ -159,6 +159,19 @@ export async function playlistTracks(id, video = false, pages = 4) {
   }, { days: 7 });
 }
 
+/** Songs from pasted YouTube links / ids (1 quota unit per 50, no search). */
+export async function tracksById(ids, video = false) {
+  ids = [...new Set(ids)].slice(0, 50); if (!ids.length) return [];
+  return cached(`ids|${ids.join(',')}|${video}`, async () => {
+    const j = await api('videos', { part: 'snippet,contentDetails,status', id: ids.join(','), fields: 'items(id,snippet(title,channelTitle),contentDetails(duration,contentRating/ytRating),status(embeddable,privacyStatus))' });
+    const by = Object.fromEntries((j.items || []).map(v => [v.id, v]));
+    return ids.map(id => by[id]).filter(v => v && v.status?.embeddable !== false && v.status?.privacyStatus !== 'private' && v.contentDetails?.contentRating?.ytRating !== 'ytAgeRestricted')
+      .map(v => mk(v.id, v.snippet, { dur: parseDur(v.contentDetails?.duration) }, video));
+  }, { days: 30 });
+}
+/** YouTube video ids in pasted text (watch?v=, youtu.be/, shorts/, music.youtube.com, bare ids on their own line). */
+export const idsInText = txt => [...txt.matchAll(/(?:v=|youtu\.be\/|shorts\/|embed\/)([\w-]{11})|^\s*([\w-]{11})\s*$/gm)].map(m => m[1] || m[2]);
+
 /** Free YouTube search suggestions (JSONP, costs no quota). */
 export function suggest(q) {
   return new Promise(res => {
