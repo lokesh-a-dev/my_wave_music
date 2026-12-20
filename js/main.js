@@ -95,6 +95,10 @@ function menuFor(r, anchor) {
   Lib.trackMenu(t, anchor, { pl: S.LISTS.__pl, qi: r.dataset.qi != null ? +r.dataset.qi : null, el: r });
 }
 
+function sleepMenu(act) {
+  const left = P.sleepLeft();
+  openMenu(act, [{ label: left ? `Turn off (${left} min left)` : P.sleepAtEnd() ? 'Turn off (end of track)' : 'Off', cur: !left && !P.sleepAtEnd(), fn: () => P.setSleep(0) }, ...[5, 15, 30, 45, 60, 90].map(m => ({ label: m + ' minutes', fn: () => P.setSleep(m) })), { label: 'End of this track', cur: P.sleepAtEnd(), fn: () => P.setSleep('end') }], { title: 'Sleep timer', sub: 'Fades out gently, then pauses' });
+}
 /* ---------- options menu ---------- */
 let installEvt = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
@@ -108,6 +112,8 @@ function optionsMenu(btn) {
     { icon: 'note', label: 'Music languages & artists…', fn: langsDialog },
     { icon: 'headph', label: `Play with the screen off${isBrave() ? '' : ' (set up)'}…`, fn: bgHelp },
     ...(installEvt ? [{ icon: 'plus', label: 'Install Wave as an app', fn: () => { installEvt.prompt(); installEvt = null; } }] : []),
+    { icon: 'user', label: 'Sync across devices…', fn: () => Sync.click() },
+    { icon: 'timer', label: P.sleepLeft() ? `Sleep timer: ${P.sleepLeft()} min left` : P.sleepAtEnd() ? 'Sleep timer: end of track' : 'Sleep timer…', fn: () => sleepMenu(btn) },
     { icon: 'tune', label: 'Keyboard shortcuts', fn: shortcuts }, '-',
     { icon: 'info', label: `YouTube searches today: ${usage().searches} of ~${usage().max}`, fn: () => toast('Home and the feed reuse saved results for days, so most of your daily searches stay free for you. It resets at midnight Pacific time.') },
   ], { title: 'Options', sub: 'Wave' });
@@ -202,11 +208,7 @@ document.addEventListener('click', e => {
     if (a === 'sync') { Sync.click(act); return; }
     if (a === 'options') { optionsMenu(act); return; }
     if (a === 'speed') { openMenu(act, [0.5, 0.75, 1, 1.25, 1.5, 2].map(v => ({ label: v === 1 ? 'Normal' : v + 'x', cur: v === P.getSpeed(), fn: () => P.setSpeed(v) })), { title: 'Playback speed' }); return; }
-    if (a === 'sleep') {
-      const left = P.sleepLeft();
-      openMenu(act, [{ label: left ? `Turn off (${left} min left)` : P.sleepAtEnd() ? 'Turn off (end of track)' : 'Off', cur: !left && !P.sleepAtEnd(), fn: () => P.setSleep(0) }, ...[5, 15, 30, 45, 60, 90].map(m => ({ label: m + ' minutes', fn: () => P.setSleep(m) })), { label: 'End of this track', cur: P.sleepAtEnd(), fn: () => P.setSleep('end') }], { title: 'Sleep timer', sub: 'Fades out gently, then pauses' });
-      return;
-    }
+    if (a === 'sleep') { sleepMenu(act); return; }
     if (ACTIONS[a]) { e.preventDefault(); ACTIONS[a](); }
     return;
   }

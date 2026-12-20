@@ -1,7 +1,7 @@
 /* YouTube player, queue, background playback, full-screen "Now playing", synced lyrics.
    Songs play in audio view (big artwork, the video is hidden behind the player bar at low resolution → less data).
    Videos play in video view (corner mini player + big video in the full-screen player). */
-import { $, $$, setIc, esc, fmt, hue, LS, thumb, buzz } from './util.js';
+import { $, $$, setIc, esc, fmt, hue, LS, thumb, buzz, ic } from './util.js';
 import { S, persist } from './state.js';
 import { toast } from './ui.js';
 import { searchTracks } from './api.js';
@@ -425,36 +425,58 @@ export function renderNPPanel(tab) {
 let lyrLines = null, lyrOn = -1, lyrUserScroll = 0;
 $('#npPanel').addEventListener('wheel', () => { lyrUserScroll = Date.now(); }, { passive: true });
 $('#npPanel').addEventListener('touchmove', () => { lyrUserScroll = Date.now(); }, { passive: true });
-const parseLRC = txt => txt.split('\n').map(l => { const m = /^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$/.exec(l.trim()); return m ? { t: +m[1] * 60 + +m[2], x: m[3] } : null; }).filter(Boolean);
+const parseLRC = txt => txt.split('\n').flatMap(l => {   // "[01:02.30][02:10.00] words" → one line per time stamp
+  const ts = [...l.matchAll(/\[(\d+):(\d+(?:[.:]\d+)?)\]/g)], x = l.replace(/\[[^\]]*\]/g, '').trim();
+  return ts.map(m => ({ t: +m[1] * 60 + +m[2].replace(':', '.'), x }));
+}).sort((a, b) => a.t - b.t);
+const lyrOff = LS.get('lyroff', {});   // track id → seconds the lyrics are moved (music videos with an intro)
+/** Lyrics for a track: gathers every likely match from lrclib.net, then picks the best one, preferring
+    time-synced lyrics of a song with the same name, artist and length. Plain text only when nothing synced fits. */
 async function fetchLyrics(t) {
-  const get = u => { const c = new AbortController(); setTimeout(() => c.abort(), 7000); return fetch(u, { signal: c.signal }).then(r => r.json()); };
+  const get1 = u => { const c = new AbortController(); setTimeout(() => c.abort(), 15000); return fetch(u, { signal: c.signal }).then(r => { if (r.status === 429 || r.status >= 500) throw new Error('busy'); return r.ok ? r.json() : null; }); };
+  const get = u => get1(u).catch(() => new Promise(r => setTimeout(r, 1200)).then(() => get1(u)));   // one retry when lrclib is busy
   const JUNK = /\(.*?\)|\[.*?\]|#\S+|\b(official.*|lyric(s|al)?\b.*|with lyrics|full (song|video)|video song|music video|\d+k\s*\/\s*\d+k|8k|4k|hd)\b|-\s*topic|\bft\.?.*|\bfeat\.?.*/gi;
   const cl = x => x.replace(JUNK, '').replace(/["“”]/g, '').replace(/\s{2,}/g, ' ').trim();
   const ar = cl(t.artist), raw = t.title;
-  // Title variants: a "quoted" song name, the whole cleaned title, and each side of "Artist - Song".
   const quoted = /["“](.+?)["”]/.exec(raw)?.[1];
-  const variants = [...new Set([quoted, cl(raw), ...raw.split(/\s[-–|]\s/).map(cl)].filter(v => v && v.length > 1))].slice(0, 3);
-  const ti = variants[0] || cl(raw);
+  const parts = raw.split(/\s[-–|:]\s/).map(cl);
+  const variants = [...new Set([quoted, cl(raw), ...parts].filter(v => v && v.length > 1))].slice(0, 4);
   const norm = x => (x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
-  // YouTube's "artist" is often the label's channel (T-Series, Sony…), so after artist+title we also
-  // search by title alone and only accept a song of about the same length, or with exactly that name.
-  const pick = (r, strict) => {
-    const c = (r || []).filter(x => x.syncedLyrics || x.plainLyrics); if (!c.length) return null;
-    const near = t.dur ? c.filter(x => Math.abs((x.duration || 0) - t.dur) <= 8) : [];
-    const named = c.filter(x => variants.some(v => norm(v) === norm(x.trackName)));
-    const pool = near.length ? near : named.length ? named : strict ? [] : c; if (!pool.length) return null;
-    const s = pool.find(x => x.syncedLyrics) || pool[0];
-    return { synced: s.syncedLyrics ? parseLRC(s.syncedLyrics) : null, plain: s.plainLyrics || '' };
+  const arn0 = norm(ar), isArt = v => { const n = norm(v); return n && arn0 && n.length >= 3 && (arn0.includes(n) || n.includes(arn0)); };
+  const names = variants.filter(v => !isArt(v) || variants.length === 1).map(norm), arn = norm(ar), label = /^(t-series|sony|zee|saregama|tips|speed records|aditya|lahari|think music|times|yrf|eros|sun ?tv|u1 records|divo)/i.test(ar);
+  // "Artist - Song" titles: the other side is the real artist when the channel is a label
+  const artists = [arn, ...parts.map(norm)].filter(Boolean);
+  const song = variants.filter(v => !isArt(v))[0] || variants[0] || cl(raw);
+  const stages = [   // cheapest, most exact first; stop as soon as a good synced match turns up
+    [...(!label ? [`https://lrclib.net/api/get?${new URLSearchParams({ artist_name: ar, track_name: song, ...(t.dur && { duration: Math.round(t.dur) }) })}`] : []),
+      `https://lrclib.net/api/search?${new URLSearchParams({ track_name: song, ...(!label && { artist_name: ar }) })}`],
+    [`https://lrclib.net/api/search?q=${encodeURIComponent(song)}`, ...(label ? [] : [`https://lrclib.net/api/search?q=${encodeURIComponent(`${ar} ${song}`)}`])],
+    variants.filter(v => norm(v) !== norm(song)).slice(0, 2).map(v => `https://lrclib.net/api/search?q=${encodeURIComponent(v)}`),
+  ];
+  const seen = new Set(), cands = [];
+  const score = x => {
+    const tn = norm(x.trackName), an = norm(x.artistName), d = t.dur && x.duration ? t.dur - x.duration : null;
+    const nameHit = names.some(n => n === tn) ? 40 : names.some(n => n && tn && (n.includes(tn) || tn.includes(n)) && Math.min(n.length, tn.length) >= 4) ? 15 : 0;
+    const artHit = artists.some(a => a && an && (a.includes(an) || an.includes(a))) ? 25 : 0;
+    // a music video is often longer than the song (intro / outro), rarely shorter
+    const durHit = d == null ? 0 : Math.abs(d) <= 3 ? 35 : Math.abs(d) <= 8 ? 25 : d > 0 && d <= 45 ? 10 : -40;
+    return { s: nameHit + artHit + durHit, ok: nameHit > 0 && (artHit > 0 || durHit >= 25) };
   };
-  const lr = q => get(`https://lrclib.net/api/search?q=${encodeURIComponent(q)}`).catch(() => []);
-  const a1 = (async () => {
-    const first = pick(await lr(`${ar} ${ti}`), !/^(t-series|sony|zee|saregama|tips|speed records|aditya|lahari|think music|times|yrf|eros)/i.test(ar));
-    if (first) return first;
-    for (const v of variants) { const x = pick(await lr(v), true); if (x) return x; }
-    return null;
-  })().catch(() => null);
-  const a2 = get(`https://api.lyrics.ovh/v1/${encodeURIComponent(ar)}/${encodeURIComponent(ti)}`).then(r => (r.lyrics ? { synced: null, plain: r.lyrics } : null)).catch(() => null);
-  return (await a1) || (await a2) || { synced: null, plain: '' };
+  let ranked = [], best = null;
+  for (const st of stages) {
+    if (!st.length) continue;
+    const got = (await Promise.all(st.map(u => get(u).catch(() => null)))).flatMap(r => (Array.isArray(r) ? r : r ? [r] : []));
+    for (const x of got) if (x && (x.syncedLyrics || x.plainLyrics) && !x.instrumental && !seen.has(x.id)) { seen.add(x.id); cands.push(x); }
+    ranked = cands.map(x => ({ x, ...score(x) })).filter(c => c.ok).sort((a, b) => b.s - a.s);
+    best = ranked.find(c => c.x.syncedLyrics && c.s >= ranked[0].s - 30) || ranked[0];
+    if (best?.x.syncedLyrics && best.s >= 75) break;
+  }
+  if (best) {
+    const synced = best.x.syncedLyrics ? parseLRC(best.x.syncedLyrics) : null;
+    return { synced: synced?.length ? synced : null, plain: best.x.plainLyrics || '', len: best.x.duration || 0, name: `${best.x.artistName} · ${best.x.trackName}` };
+  }
+  const a2 = await get(`https://api.lyrics.ovh/v1/${encodeURIComponent(ar)}/${encodeURIComponent(variants[0] || cl(raw))}`).catch(() => null);
+  return { synced: null, plain: a2?.lyrics || '' };
 }
 async function showLyrics(p) {
   const t = S.cur; if (!t) return;
@@ -462,24 +484,41 @@ async function showLyrics(p) {
     lyrOn = -1;
     if (L.synced?.length) {
       lyrLines = L.synced;
-      p.innerHTML = `<div class="lyr sync">${L.synced.map((l, i) => `<p data-li="${i}" data-t="${l.t}">${esc(l.x) || '♪'}</p>`).join('')}</div><div class="lyr-src">Synced lyrics · lrclib.net</div>`;
-      if (ytReady && loaded) syncLyrics(yt.getCurrentTime());
-    } else { lyrLines = null; p.innerHTML = L.plain ? `<div class="lyr">${esc(L.plain)}</div>` : `<div class="empty muted">No lyrics found for this ${t.v ? 'video' : 'song'}.</div>`; }
+      const off = lyrOff[t.id] || 0;
+      p.innerHTML = `<div class="lyr sync">${L.synced.map((l, i) => `<p data-li="${i}" data-t="${l.t}">${esc(l.x) || '♪'}</p>`).join('')}</div>
+        <div class="lyr-src"><span>Synced lyrics · lrclib.net</span><span class="lyr-off" title="If the words are early or late (videos with an intro), move them">
+        <button class="ib" data-lyroff="-0.5" title="Words earlier">−</button><b>${off ? (off > 0 ? '+' : '') + off.toFixed(1) + ' s' : 'in time'}</b><button class="ib" data-lyroff="0.5" title="Words later">+</button>${off ? '<button class="lnk" data-lyroff="0">reset</button>' : ''}</span></div>`;
+      if (ytReady && loaded) syncLyrics(yt.getCurrentTime(), true);
+    } else {
+      lyrLines = null;
+      p.innerHTML = L.plain ? `<div class="lyr-note">${ic('info')}<span>No time-synced lyrics for this ${t.v ? 'video' : 'song'} yet: showing the words only.</span></div><div class="lyr">${esc(L.plain)}</div>`
+        : `<div class="empty muted">No lyrics found for this ${t.v ? 'video' : 'song'}.</div>`;
+    }
   };
   if (lyricsCache[t.id]) return show(lyricsCache[t.id]);
   p.innerHTML = '<div class="lyr-load"><span></span><span></span><span></span></div>';
   lyricsCache[t.id] = await fetchLyrics(t);
   if (S.cur === t && npOpen && npTab === 'lyrics') show(lyricsCache[t.id]);
 }
-function syncLyrics(time) {
+function syncLyrics(time, force) {
   if (!lyrLines) return;
-  let i = -1; for (let k = 0; k < lyrLines.length; k++) { if (lyrLines[k].t <= time + 0.25) i = k; else break; }
-  if (i === lyrOn) return; lyrOn = i;
+  time -= lyrOff[S.cur?.id] || 0;
+  let i = -1; for (let k = 0; k < lyrLines.length; k++) { if (lyrLines[k].t <= time + 0.3) i = k; else break; }
+  if (i === lyrOn && !force) return; lyrOn = i;
   $$('#npPanel .lyr.sync p').forEach((el, k) => { el.classList.toggle('on', k === i); el.classList.toggle('past', k < i); });
-  const el = $(`#npPanel p[data-li="${i}"]`);
-  if (el && Date.now() - lyrUserScroll > 3000) { const p = $('#npPanel'); p.scrollTo({ top: el.offsetTop - p.clientHeight / 2 + el.offsetHeight / 2, behavior: 'smooth' }); }
+  const el = $(`#npPanel p[data-li="${Math.max(i, 0)}"]`);
+  if (el && (force || Date.now() - lyrUserScroll > 3000)) { const p = $('#npPanel'); p.scrollTo({ top: el.offsetTop - p.clientHeight / 2 + el.offsetHeight / 2, behavior: force ? 'auto' : 'smooth' }); }
 }
-$('#npPanel').addEventListener('click', e => { const l = e.target.closest('.lyr.sync p'); if (l && ytReady && loaded) { yt.seekTo(+l.dataset.t, true); lyrUserScroll = 0; press(l); } });
+$('#npPanel').addEventListener('click', e => {
+  const o = e.target.closest('[data-lyroff]');
+  if (o && S.cur) {
+    const v = +o.dataset.lyroff, id = S.cur.id; lyrOff[id] = v ? Math.round(((lyrOff[id] || 0) + v) * 10) / 10 : 0; if (!lyrOff[id]) delete lyrOff[id];
+    LS.set('lyroff', lyrOff); showLyrics($('#npPanel')); return;
+  }
+  const l = e.target.closest('.lyr.sync p'); if (l && ytReady && loaded) { yt.seekTo(+l.dataset.t + (lyrOff[S.cur?.id] || 0), true); lyrUserScroll = 0; press(l); }
+});
+export { fetchLyrics as findLyrics };   // (used by tests)
+
 
 /* ---------- double-tap the artwork to skip ±10 s (phone) ---------- */
 let lastTap = 0;

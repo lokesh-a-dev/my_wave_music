@@ -136,7 +136,7 @@ const byId = id => byIdMap.get(id);
 
 /** Channels that pass your filters (country, hide geo-blocked / failed). */
 function visible(list) {
-  return list.filter(c => (!prefs.lang || (c.lang || 'en') === prefs.lang) && (!prefs.cc || c.cc === prefs.cc) && (prefs.geo || (!c.geo && c.web !== false)) && !(prefs.bad && isBad(c.id)));
+  return list.filter(c => ((c.lang || 'en') === (prefs.lang === 'ta' ? 'ta' : 'en')) && (!prefs.cc || c.cc === prefs.cc) && (prefs.geo || (!c.geo && c.web !== false)) && !(prefs.bad && isBad(c.id)));
 }
 /** Best first: ones that worked for you, famous ones, ones with a guide picture, 24/7, not region-locked, US/UK/India…, HD. */
 const rank = (a, b) => (works(b.id) - works(a.id)) || (a.hot - b.hot) || (!!showImg(b) - !!showImg(a)) || (!!nowNext(b.id).now - !!nowNext(a.id).now)
@@ -144,8 +144,9 @@ const rank = (a, b) => (works(b.id) - works(a.id)) || (a.hot - b.hot) || (!!show
 /** One channel per family in rows ("ABC News Live 1…10" → one). */
 const uniq = l => { const seen = new Set(); return l.filter(c => !seen.has(c.base) && seen.add(c.base)); };
 function inCat(c, list = all) {
-  if (c === 'fav') return favs.map(byId).filter(Boolean);
-  if (c === 'recent') return recent.map(byId).filter(Boolean);
+  const myLang = x => x && (x.lang || 'en') === (prefs.lang === 'ta' ? 'ta' : 'en');
+  if (c === 'fav') return favs.map(byId).filter(myLang);
+  if (c === 'recent') return recent.map(byId).filter(myLang);
   if (c === 'onnow') return visible(list.filter(x => showImg(x))).sort(rank);
   const l = visible(list.filter(x => x.cats.includes(c)));
   return c === 'hot' ? l.sort((a, b) => (works(b.id) - works(a.id)) || a.hot - b.hot) : l.sort(rank);
@@ -153,12 +154,12 @@ function inCat(c, list = all) {
 
 
 /* ---------- languages: English and Tamil ---------- */
-const LANG = [['', 'All'], ['en', 'English'], ['ta', 'தமிழ் Tamil']];
-const langBar = () => `<div class="tvlang" role="group" aria-label="Language">${LANG.map(([k, n]) => `<button class="${(prefs.lang || '') === k ? 'on' : ''}" data-tvact="lang" data-l="${k}">${n}</button>`).join('')}</div>`;
+const LANG = [['', 'English'], ['ta', 'தமிழ் Tamil']];
+const langBar = () => `<div class="tvlang" role="group" aria-label="Language">${LANG.map(([k, n]) => `<button class="${(prefs.lang === 'ta' ? 'ta' : '') === k ? 'on' : ''}" data-tvact="lang" data-l="${k}">${n}</button>`).join('')}</div>`;
 const TA_ROWS = [['news', 'செய்திகள் · Tamil news'], ['movies', 'திரைப்படம் · Tamil movies'], ['entertainment', 'பொழுதுபோக்கு · Tamil entertainment'], ['music', 'இசை · Tamil music'], ['kids', 'குழந்தைகள் · Tamil kids'], ['religious', 'பக்தி · Tamil devotional']];
 /** Tamil rows on the TV home (with "All", they come right after On now; with Tamil only, devotional is shown too). */
 function tamilRows(list) {
-  if (prefs.lang === 'en') return '';
+  if (prefs.lang !== 'ta') return '';   // Tamil only shows when you pick Tamil
   const ta = list.filter(c => c.lang === 'ta');
   if (!ta.length) return '';
   const rows = TA_ROWS.filter(([k]) => prefs.lang === 'ta' ? !HOME_ROWS.includes(k) || k === 'religious' : true);
@@ -728,7 +729,7 @@ function home(list) {
     rowHtml('tfav', '★ Your favourites', inCat('fav', list), 'fav') +
     HOME_ROWS.map(k => rowHtml('tr' + k, esc(CAT_NAME[k]), uniq(inCat(k, list)), k)).join('') +
     rowHtml('thot', '🔥 Popular channels', inCat('hot', list), 'hot') +
-    `<p class="muted tvfoot">${n.toLocaleString()} ${{ en: 'English', ta: 'Tamil' }[prefs.lang] || 'English and Tamil'} channels${prefs.cc ? ` from ${esc(countryName(prefs.cc))}` : ' from around the world'} · free streams from the public iptv-org list, guide from free XMLTV sources. Some channels may be offline or region-locked; Wave skips those for you.</p>`;
+    `<p class="muted tvfoot">${n.toLocaleString()} ${prefs.lang === 'ta' ? 'Tamil' : 'English'} channels${prefs.cc ? ` from ${esc(countryName(prefs.cc))}` : ' from around the world'} · free streams from the public iptv-org list, guide from free XMLTV sources. Some channels may be offline or region-locked; Wave skips those for you.</p>`;
   S.hooks.reveal?.($('#tvbody'));
 }
 /* ---------- Movies: every movie on the free movie channels, now and later today ----------
