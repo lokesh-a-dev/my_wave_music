@@ -20,6 +20,8 @@ Object.assign(ICON, {
   starb: 'M22 9.24l-7.19-.62L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.63-7.03L22 9.24zM12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04 4.38.38-3.32 2.88 1 4.28L12 15.4z',
   hd: 'M19 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-8 12H9.5v-2h-2v2H6V9h1.5v2.5h2V9H11v6zm2-6h4c.55 0 1 .45 1 1v4c0 .55-.45 1-1 1h-4V9zm1.5 4.5h2v-3h-2v3z',
   movie: 'M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z',
+  list: 'M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z',
+  grid: 'M4 11h5V5H4v6zm0 7h5v-6H4v6zm6 0h5v-6h-5v6zm6 0h5v-6h-5v6zm-6-7h5V5h-5v6zm6-6v6h5V5h-5z',
   bell: 'M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z',
   sort: 'M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2z',
   cc: 'M19 4H5a2 2 0 00-2 2v12a2 2 0 002 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-8 7H9.5v-.5h-2v3h2V13H11v1c0 .55-.45 1-1 1H7c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1zm7 0h-1.5v-.5h-2v3h2V13H18v1c0 .55-.45 1-1 1h-3c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1z',
@@ -569,7 +571,8 @@ function tile(c, ctx, i, big) {
     <span class="tvt-n">${esc(c.name)}</span><span class="tvt-now">${sub}</span>
     <span class="tvt-nx">${g.next ? `${hhmm(g.next[0])} · ${esc(g.next[2])}` : works(c.id) ? '<em>● Works for you</em>' : c.geo ? 'May be region-locked' : `${flag(c.cc)} ${esc(countryName(c.cc))}`}</span></button>`;
 }
-function markTiles() { $$('#view .tvt').forEach(t => { const on = cur?.id === t.dataset.ch; t.classList.toggle('on', on); }); }
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('tr.mvr')) e.target.click(); });
+function markTiles() { $$('#view .tvt, #view tr.mvr:not(.up)').forEach(t => { const on = cur?.id === t.dataset.ch; t.classList.toggle('on', on); }); }
 // broken logo / picture → fall back quietly
 document.addEventListener('error', e => { const t = e.target; if (t.classList?.contains('tvlg')) t.remove(); else if (t.classList?.contains('tvsnap')) { t.closest('.tvth')?.classList.remove('has'); t.remove(); } }, true);
 
@@ -680,7 +683,7 @@ export async function moviesView(el, tokCheck, _arg, params) {
   const tab = params.get('t') || '', q = (params.get('q') || '').trim();
   el.innerHTML = `<div class="hello tvh mvh"><div><h1>Movies</h1><p class="muted">Free movies on live TV · now and later today</p></div><button class="pill tvpill" data-tvact="country">${ic('globe')}<span>${prefs.cc ? `${flag(prefs.cc)} ${esc(countryName(prefs.cc))}` : 'All countries'}</span>${ic('chd')}</button></div>
     <div class="tvslot"></div><div id="tvinfo" class="tvinfo" hidden></div>
-    <form class="tvsearch" id="mvsf"><i>${ic('search')}</i><input id="mvq" type="search" placeholder="Search movies" value="${esc(q)}" autocomplete="off" enterkeyhint="search"><button type="button" class="ib" data-tvact="mvsort" title="Sort">${ic('sort')}</button></form>
+    <form class="tvsearch" id="mvsf"><i>${ic('search')}</i><input id="mvq" type="search" placeholder="Search movies" value="${esc(q)}" autocomplete="off" enterkeyhint="search"><button type="button" class="ib mvview" data-tvact="mvview" title="${prefs.mvview === 'table' ? 'Show as cards' : 'Show as a table'}">${ic(prefs.mvview === 'table' ? 'grid' : 'list')}</button><button type="button" class="ib" data-tvact="mvsort" title="Sort">${ic('sort')}</button></form>
     <div class="chips scrollx tvcats">${MV_TABS.map(([k, n]) => `<a class="chip ${k === tab ? 'on' : ''}" href="#/movies${k ? '?t=' + k : ''}">${esc(n)}${k === 'rem' && reminders.length ? ` <b class="cnt">${reminders.length}</b>` : ''}</a>`).join('')}</div>
     <div id="tvbody"><div class="tvgrid mvgrid">${Array.from({ length: 8 }, () => '<div class="tvt sk"></div>').join('')}</div></div>`;
   afterRoute(); paintInfo();
@@ -711,6 +714,7 @@ function drawMovies(list, tab, f) {
   const sec = (ctx, title, l, how = 'grid', more = '') => {
     if (!l.length) return '';
     LISTS[ctx] = l.map(m => m.c); MV[ctx] = l;
+    if (prefs.mvview === 'table') return `<section class="mvsec"><h2 class="tvgh">${title} <span class="muted">${l.length}</span>${more}</h2>${movieTable(l, ctx)}</section>`;
     return `<section class="mvsec"><h2 class="tvgh">${title} <span class="muted">${l.length}</span>${more}</h2><div class="${how === 'row' ? 'tvcar mvrow' : 'tvgrid mvgrid'}">${l.map((m, i) => movieCard(m, ctx, i)).join('')}</div></section>`;
   };
   const byHour = l => { const g = new Map(); for (const m of l) { const h = new Date(m.p[0] * 1000); h.setMinutes(0, 0, 0); const k = h.getTime(); g.has(k) || g.set(k, []); g.get(k).push(m); } return [...g]; };
@@ -727,6 +731,18 @@ function drawMovies(list, tab, f) {
   S.hooks.reveal?.($('#tvbody'));
 }
 const MV = {};   // ctx → movies, for the upcoming-movie menu
+/** The same movies as a table: time, title, channel, length, status. Tap a row like a card. */
+function movieTable(l, ctx) {
+  return `<div class="mvtwrap"><table class="mvtab"><thead><tr><th>Time</th><th>Movie</th><th class="mvt-ch">Channel</th><th class="mvt-len">Length</th><th>Status</th></tr></thead><tbody>${l.map((m, i) => {
+    const { c, p, on } = m, rem = !on && hasRem(c.id, p[0]), playing = cur?.id === c.id && on;
+    const st = on ? (startedMins(p) <= 20 ? `<em class="fresh">Just started</em>` : minsLeft(p) <= 10 ? '<em class="end">Ending</em>' : `<em class="live">${minsLeft(p)} min left</em>`) : `${rem ? '🔔 ' : ''}${startsIn(p)}`;
+    return `<tr class="mvr ${on ? '' : 'up'} ${playing ? 'on' : ''}" data-ch="${esc(c.id)}" data-tctx="${ctx}" data-i="${i}" tabindex="0">
+      <td class="mvt-t">${hhmm(p[0])}<small>–${hhmm(p[1])}</small></td>
+      <td class="mvt-m"><b>${esc(p[2])}</b>${year(p) ? ` <span class="muted">${year(p)}</span>` : ''}<span class="mvt-sub">${esc(c.name)} · ${runtime(p)}</span>${on ? `<i class="tvg-bar"><i style="width:${pct(p)}%"></i></i>` : ''}</td>
+      <td class="mvt-ch">${c.logo ? `<img class="tvlg" src="${esc(c.logo)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}${esc(c.name)}</td>
+      <td class="mvt-len">${runtime(p)}</td><td class="mvt-st">${st}</td></tr>`;
+  }).join('')}</tbody></table></div>`;
+}
 
 function upcomingMenu(t) {
   const m = (MV[t.dataset.tctx] || [])[+t.dataset.i]; if (!m) return;
@@ -804,6 +820,8 @@ function search(list, f, raw) {
 /* ---------- clicks on the TV page ---------- */
 document.addEventListener('click', e => {
   const t = e.target.closest('.tvt[data-ch]');
+  const row = e.target.closest('tr.mvr[data-ch]');
+  if (row) { if (row.classList.contains('up')) upcomingMenu(row); else { const ch = (LISTS[row.dataset.tctx] || [])[+row.dataset.i] || byId(row.dataset.ch); if (ch) { start(ch, LISTS[row.dataset.tctx]); $('#view').scrollTo({ top: 0, behavior: 'smooth' }); } } return; }
   const sh = e.target.closest('.tvshow[data-show]');
   if (sh) { const s = SHOWS[+sh.dataset.show]; if (s) { start(s.c, LISTS.tshow); if (!s.on) toast(`“${s.p[2]}” starts at ${hhmm(s.p[0])} on ${s.c.name}`); $('#view').scrollTo({ top: 0, behavior: 'smooth' }); } return; }
   if (t?.classList.contains('up')) { upcomingMenu(t); return; }
@@ -819,6 +837,7 @@ document.addEventListener('click', e => {
   else if (k === 'reload') { all = null; S.hooks.refresh(); }
   else if (k === 'clearrecent') clearRecent();
   else if (k === 'mvsort') mvSortMenu(a);
+  else if (k === 'mvview') { prefs.mvview = prefs.mvview === 'table' ? 'cards' : 'table'; saveP(); S.hooks.refresh(); toast(prefs.mvview === 'table' ? 'Movies as a table' : 'Movies as cards'); }
   else if (k === 'playall') { const l = LISTS[a.dataset.ctx]; if (l?.length) { start(l[0], l); $('#view').scrollTo({ top: 0, behavior: 'smooth' }); } }
 });
 document.addEventListener('contextmenu', e => {

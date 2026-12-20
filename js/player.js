@@ -59,7 +59,7 @@ window.onYouTubeIframeAPIReady = () => {
    elsewhere we try to resume right after the system pause, and again when you come back. */
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); wasPlayingAtHide = playing; bgTries = 0; return; }
-  if (sysPaused && S.prefs.bg && ytReady && !userPaused) { sysPaused = false; yt.playVideo(); }
+  if (sysPaused && S.prefs.bg && ytReady && !userPaused) { sysPaused = false; if (!playing && Date.now() - hiddenAt > 8000) S.hooks.bgStopped?.(); yt.playVideo(); }
 });
 function onPausedBySystem() {
   if (userPaused || !S.prefs.bg || !wasPlayingAtHide) return;

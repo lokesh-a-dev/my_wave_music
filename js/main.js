@@ -1,5 +1,5 @@
 /* Entry point: router, Songs/Videos mode, global events, search box, options, gestures, keyboard shortcuts */
-import { $, $$, hydrate, setIc, esc, debounce, ic, grad, buzz } from './util.js';
+import { $, $$, hydrate, setIc, esc, debounce, ic, grad, buzz, LS } from './util.js';
 import { S, persist, songsOnly, videosOnly } from './state.js';
 import { toast, openMenu, closeMenu, modal, closeModal, askText, confirmBox } from './ui.js';
 import { suggest, errMsg, usage } from './api.js';
@@ -77,7 +77,7 @@ function route(refresh) {
 }
 addEventListener('hashchange', () => route());
 Object.assign(S.hooks, {
-  pauseYT: P.pauseForTV, tvStopped: P.resync, ytPlaying: () => TV.active() && TV.stop(), ytStarting: () => TV.active() && TV.stop(), tvActive: () => TV.active(),
+  pauseYT: P.pauseForTV, tvStopped: P.resync, ytPlaying: () => TV.active() && TV.stop(), bgStopped: () => { if (LS.get('bgtip', 0) > Date.now() - 864e5) return; LS.set('bgtip', Date.now()); toast(isBrave() ? 'Music stopped when the screen went off: turn on Brave’s Background play' : 'Music stopped when the screen went off', { label: 'Fix this', fn: bgHelp }); }, ytStarting: () => TV.active() && TV.stop(), tvActive: () => TV.active(),
   refresh: () => route(true), side: renderSide, marked: markCurrent, toastErr: e => toast(errMsg(e)), importFile: f => Lib.importData(f),
   reveal, segInd, closeNP: P.closeNP, menu: openMenu, errText: e => errMsg(e),
 });
@@ -105,7 +105,7 @@ function optionsMenu(btn) {
     tg('bg', 'Keep playing in background'),
     tg('autoplay', 'Autoplay similar tracks'), '-',
     { icon: 'note', label: 'Music languages & artists…', fn: langsDialog },
-    { icon: 'info', label: 'Play with the screen off…', fn: bgHelp },
+    { icon: 'headph', label: `Play with the screen off${isBrave() ? '' : ' (set up)'}…`, fn: bgHelp },
     ...(installEvt ? [{ icon: 'plus', label: 'Install Wave as an app', fn: () => { installEvt.prompt(); installEvt = null; } }] : []),
     { icon: 'tune', label: 'Keyboard shortcuts', fn: shortcuts }, '-',
     { icon: 'info', label: `YouTube searches today: ${usage().searches} of ~${usage().max}`, fn: () => toast('Home and the feed reuse saved results for days, so most of your daily searches stay free for you. It resets at midnight Pacific time.') },
@@ -144,12 +144,29 @@ function langsDialog() {
     };
   });
 }
-function bgHelp() {
-  modal(`<h3>Play with the screen off</h3><div class="muted help">
-    <p>Songs come from YouTube’s official player. Most phone browsers pause it when the screen turns off, and Wave can’t change that on its own.</p>
-    <p><b>Best: Brave on Android</b><br>1. Install Brave, open Settings → <b>Media</b> and turn on <b>background video playback</b>.<br>2. Open Wave in Brave and choose <b>Add to Home screen</b>.<br>3. Play a song and lock the phone. It keeps playing, with controls on the lock screen.</p>
-    <p><b>Other browsers</b><br>Keep “Keep playing in background” on (⚙ Options). Wave tries to restart playback after the screen turns off. If it stays paused, press play on the lock-screen notification.</p>
-    <p>YouTube may show its own ads on some tracks.</p></div><div class="btns"><button class="btn" data-x>Got it</button></div>`, b => { $('[data-x]', b).onclick = closeModal; });
+/* ---------- background play helper ----------
+   YouTube's player stops when the screen turns off, and a web page can't change that. Brave can (Settings → Media →
+   Background play), so Wave checks which browser you're in and gets you there in one tap. */
+const isAndroid = /Android/i.test(navigator.userAgent);
+const isBrave = () => !!navigator.brave;
+const isApp = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+const braveLink = () => `intent://${location.host}${location.pathname}#Intent;scheme=https;package=com.brave.browser;S.browser_fallback_url=${encodeURIComponent('https://play.google.com/store/apps/details?id=com.brave.browser')};end`;
+export function bgHelp() {
+  const brave = isBrave(), app = isApp();
+  const row = (ok, t, s) => `<div class="bgrow ${ok ? 'ok' : ''}"><i>${ok ? '✓' : '•'}</i><div><b>${t}</b><span>${s}</span></div></div>`;
+  modal(`<h3>Play with the screen off</h3>
+    <p class="muted help">Live TV and movies already keep playing with the screen off. Songs and videos use YouTube’s official player, which stops when the screen turns off; in Brave, one setting keeps it going.</p>
+    <div class="bgsteps">
+      ${row(brave, brave ? 'You’re using Brave' : 'Open Wave in Brave', brave ? 'Good: Brave can keep YouTube playing in the background.' : isAndroid ? 'Tap the button below: Wave opens in Brave (or the Play Store, to install it).' : 'On your phone, open Wave in the Brave browser.')}
+      ${row(false, 'Turn on Background play', 'In Brave: ⋮ menu → Settings → <b>Media</b> → <b>Background play</b> → on.')}
+      ${row(false, 'Battery: Unrestricted', 'Android Settings → Apps → <b>Brave</b> → Battery → <b>Unrestricted</b>, so the phone doesn’t stop it to save power.')}
+      ${row(app, app ? 'Installed as an app' : 'Install Wave (optional)', app ? 'Wave opens from your home screen.' : 'In Brave: ⋮ menu → <b>Add to Home screen</b>, so Wave opens like an app.')}
+      ${row(false, 'Play and lock the phone', 'Music keeps going. Pause / next are on the lock screen and in the notification.')}
+    </div>
+    <div class="btns">${isAndroid && !brave ? `<a class="btn" href="${braveLink()}">Open Wave in Brave</a>` : ''}${installEvt ? '<button class="btn sec" data-inst>Install Wave</button>' : ''}<button class="btn ${isAndroid && !brave ? 'sec' : ''}" data-x>Got it</button></div>`, b => {
+    $('[data-x]', b).onclick = closeModal;
+    const ib = $('[data-inst]', b); if (ib) ib.onclick = () => { installEvt?.prompt(); installEvt = null; closeModal(); };
+  });
 }
 function shortcuts() {
   modal(`<h3>Keyboard shortcuts</h3><div class="muted" style="line-height:2"><b>Space</b> or <b>K</b> play / pause<br><b>← →</b> or <b>J / L</b> back / forward 10 s<br><b>0 – 9</b> jump to 0 % – 90 % of the track<br><b>Shift + ← →</b> or <b>P / N</b> previous / next<br><b>↑ ↓</b> volume · <b>M</b> mute<br><b>H</b> like · <b>S</b> shuffle · <b>R</b> repeat<br><b>F</b> full-screen player · <b>V</b> video on / off · <b>X</b> close player<br><b>Q</b> queue · <b>/</b> search · <b>G</b> switch Songs / Videos</div><div class="btns"><button class="btn" data-x>Close</button></div>`, b => { $('[data-x]', b).onclick = closeModal; });
