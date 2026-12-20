@@ -1,6 +1,6 @@
-const CACHE = 'wave-v25', IMG = 'wave-img-v1', IMG_MAX = 400, TVL = 'wave-tv-v1';
+const CACHE = 'wave-v26', IMG = 'wave-img-v1', IMG_MAX = 400, TVL = 'wave-tv-v1';
 const SHELL = ['./', './index.html', './style.css', './config.js', './manifest.json', './icon.svg',
-  './js/main.js', './js/util.js', './js/state.js', './js/api.js', './js/ui.js', './js/fx.js', './js/render.js', './js/player.js', './js/library.js', './js/views.js', './js/sync.js', './js/lang.js', './js/tv.js', './js/learn.js',
+  './js/main.js', './js/util.js', './js/state.js', './js/api.js', './js/ui.js', './js/fx.js', './js/render.js', './js/player.js', './js/library.js', './js/views.js', './js/sync.js', './js/lang.js', './js/tv.js', './js/learn.js', './js/mixes.js',
   './vendor/motion.js', './vendor/sortable.min.js', './vendor/color-thief.js', './vendor/hls.min.js'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).catch(() => {})); self.skipWaiting(); });

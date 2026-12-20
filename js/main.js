@@ -64,8 +64,8 @@ function route(refresh) {
   Lib.selExit();
   if (name === 'tv' || name === 'movies') setMode('tv');
   else if (VIDEO_ROUTES.includes(name) || (name === 'search' && params.get('f') === 'videos') || (name === 'history' && params.get('k') === 'videos') || (name === 'ytpl' && params.get('v') === '1')) setMode('videos');
-  else if (['home', 'liked', 'playlist'].includes(name) || (name === 'search' && params.get('f') && params.get('f') !== 'videos') || name === 'history') setMode('songs');
-  const group = { liked: 'library', likedv: 'library', later: 'library', playlist: 'library', history: 'library', ytpl: 'library' }[name] || name;
+  else if (['home', 'liked', 'playlist', 'mix'].includes(name) || (name === 'search' && params.get('f') && params.get('f') !== 'videos') || name === 'history') setMode('songs');
+  const group = { liked: 'library', likedv: 'library', later: 'library', playlist: 'library', history: 'library', ytpl: 'library', mix: 'home' }[name] || name;
   $$('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === group));
   if (name !== 'search') { $('#gq').value = ''; $('#gqx').hidden = true; } else if (arg) { $('#gq').value = arg; $('#gqx').hidden = false; }
   if (name !== 'search') segLast = null;
@@ -212,6 +212,8 @@ document.addEventListener('click', e => {
     if (ACTIONS[a]) { e.preventDefault(); ACTIONS[a](); }
     return;
   }
+  const mp = e.target.closest('[data-mixplay]');
+  if (mp) { e.preventDefault(); e.stopPropagation(); import('./mixes.js').then(M => M.mixById(mp.dataset.mixplay)).then(m => m && S.hooks.playList?.(m.tracks, false)); return; }
   const pa = e.target.closest('[data-playall]');
   if (pa) { e.preventDefault(); press(pa); const l = S.LISTS[pa.dataset.playall]; if (l?.length) { P.playFrom(l, 0); if (pa.dataset.playall === 'pl' && S.LISTS.__pl) Lib.touchPl(S.LISTS.__pl, 'p'); } return; }
   const sa = e.target.closest('[data-shufall]');

@@ -7,6 +7,7 @@ import { trending, searchTracks, searchPlaylists, playlistTracks } from './api.j
 import { row, vcard, rowsHtml, carHtml, vgridHtml, vcarHtml, skel, mosaic, totalDur, setTint, apiFail, moodTiles, empty, VCATS } from './render.js';
 import { moveQueue } from './player.js';
 import { TOPICS, channels, feed } from './learn.js';
+import { dailyMixes, mixById } from './mixes.js';
 import { LANGS, langSearch, langOpt, keep, isExplicit, inLang, mix, mixSeq, weave, artistLang, mixLabel } from './lang.js';
 
 const cover = (cls, bg, icon) => `<div class="${cls}" style="background:${bg}">${ic(icon)}</div>`;
@@ -41,12 +42,19 @@ export const Views = {
     const langNames = mixLabel() || 'All languages';
     el.innerHTML = `<div class="hello"><h1>${greet}</h1><button class="pill" data-act="langs" title="Change music languages & artists">${ic('note')}${esc(langNames)}${ic('edit', 'pe')}</button></div>
       <div class="quick">${quick.map(q => `<a class="qt" href="${q.href}">${q.cv}<span>${esc(q.name)}</span><i class="qp">${ic('play')}</i></a>`).join('')}</div>
+      <div id="hMix"><h2>Made for you</h2>${skel()}</div>
       ${slots.map(x => `<div id="${x.id}"><h2>${esc(x.title)}</h2>${skel()}</div>`).join('')}
       ${top.length >= 3 ? `<h2>Your top songs <a href="#" data-playall="htop">Play all</a></h2>${carHtml(top.slice(0, 15), 'htop')}` : ''}
       ${hist.length ? `<h2>Jump back in <a href="#/history">Show all</a></h2>${carHtml(hist.slice(0, 15), 'hj')}` : ''}
       <div id="hB"></div>
       <h2>Browse all</h2>${moodTiles()}
       <div id="feed"></div><div id="feedEnd">${skel(6)}</div>`;
+    dailyMixes().then(m => {
+      const box = $('#hMix'); if (!box || !tokCheck()) return;
+      if (!m.length) return box.remove();
+      box.innerHTML = `<h2>Made for you <small class="muted">new every day</small></h2><div class="car">${m.map(x => `<a class="card mixc" href="#/mix/${x.id}"><div class="im">${x.arts.length >= 4 ? `<div class="cover">${x.arts.map(a => `<img src="${esc(a)}" alt="" loading="lazy">`).join('')}</div>` : `<div class="cover" style="background:${x.bg}"></div>`}<b class="mixt" style="background:${x.bg}">${esc(x.title.replace(/ mix$/i, ''))}</b><span class="pb" data-mixplay="${x.id}">${ic('play')}</span></div><div class="ct">${esc(x.title)}</div><div class="ca">${esc(x.sub)}</div></a>`).join('')}</div>`;
+      S.hooks.reveal(box);
+    }).catch(() => $('#hMix')?.remove());
     let failShown = false;
     // Fetch every row at once, then fill them top to bottom so a song never shows up in two rows.
     const results = await Promise.all(slots.map(x => x.load().then(v => ({ v }), e => ({ e }))));
@@ -165,6 +173,12 @@ export const Views = {
   liked(el) { list(el, { title: 'Liked Songs', tracks: songsOnly(S.likes), label: 'Playlist', bg: LIKED_BG, emptyText: 'Tap the heart on any song to save it here.' }); },
   likedv(el) { list(el, { title: 'Liked videos', tracks: videosOnly(S.likes), label: 'Videos', bg: VLIKED_BG, grid: true, emptyText: 'Tap the heart on any video to save it here.' }); },
   later(el) { list(el, { title: 'Watch later', tracks: S.later, label: 'Videos', bg: LATER_BG, grid: true, later: true, emptyText: 'Use ⋯ → Save to Watch later on any video.' }); },
+  async mix(el, tokCheck, id) {
+    el.innerHTML = skel(10);
+    const m = await mixById(id); if (!tokCheck()) return;
+    if (!m) { el.innerHTML = empty('note', 'This mix isn’t ready today. Play and like a few songs, and it comes back tomorrow.'); return; }
+    list(el, { title: m.title, tracks: m.tracks, label: 'Made for you · ' + m.sub, bg: m.bg, emptyText: '' });
+  },
   playlist(el, _t, name) {
     const l = S.playlists[name];
     if (!l) { el.innerHTML = empty('library', 'Playlist not found.'); return; }
