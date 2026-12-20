@@ -11,6 +11,7 @@ import { reveal, pageIn, press, flyTo, motionOn, applyColour, animate } from './
 import Sync from './sync.js';
 import { LANGS, mix } from './lang.js';
 import * as TV from './tv.js';
+import './gestures.js';
 Views.tv = TV.view;
 Views.movies = TV.moviesView;
 

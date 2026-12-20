@@ -314,9 +314,9 @@ export function placeVideo() {
     const b = $('#bar').getBoundingClientRect();
     r = { left: b.left + 8, top: b.top + 4, width: 200, height: 112 }; cls = 'park';
   }
-  w.className = cls;
+  w.className = cls; w.style.clipPath = '';
   Object.assign(w.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
-  setTimeout(fitVideo, 600);
+  fitSoon();
 }
 /* ---------- full-screen video ----------
    the button → the browser's real full screen (sideways on phones) · turning the phone sideways while a video plays → fills the screen by itself */
@@ -341,12 +341,42 @@ export function videoFullscreen(on = !isVFull()) {
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && vfull) { vfull = false; placeVideo(); } });
 LAND.addEventListener?.('change', () => { if (!LAND.matches) landOff = false; placeVideo(); });
 
-function fitVideo() {
+/** Make the YouTube player draw at the box's size. After the box grows (mini → Now playing) the player keeps its old
+    small picture unless it is told again, so nudge it by a pixel first: that forces a real re-layout. */
+let lastFit = '';
+function fitVideo(force) {
   if (!ytReady || !yt.setSize) return;
-  const r = $('#ytwrap').getBoundingClientRect(); if (r.width > 20) yt.setSize(Math.round(r.width), Math.round(r.height));
+  const r = $('#ytwrap').getBoundingClientRect(); if (r.width <= 20) return;
+  const w = Math.round(r.width), h = Math.round(r.height), key = w + 'x' + h;
+  if (key === lastFit && force !== true) return;
+  lastFit = key;
+  try { yt.setSize(w + 1, h + 1); requestAnimationFrame(() => { try { yt.setSize(w, h); } catch { /* player gone */ } }); } catch { /* not ready */ }
 }
+const fitSoon = () => { fitVideo(true); setTimeout(fitVideo, 150, true); setTimeout(fitVideo, 500, true); setTimeout(fitVideo, 1100, true); };
 $('#ytwrap').addEventListener('transitionend', e => { if (e.propertyName === 'width' || e.propertyName === 'height') fitVideo(); });
 addEventListener('resize', () => { const w = $('#ytwrap'); w.style.transition = 'none'; placeVideo(); requestAnimationFrame(() => { w.style.transition = ''; }); });
+/* The video sits on top of the page (fixed). When Now playing scrolls, or the phone's address bar / keyboard / rotation
+   changes the screen, glue it back onto its slot at once (no animation), so no dark gaps appear. */
+let glueRaf = 0;
+function glueVideo() {
+  if (glueRaf) return;
+  glueRaf = requestAnimationFrame(() => {
+    glueRaf = 0; const w = $('#ytwrap');
+    if (!w || !S.cur || !npOpen || !videoView() || isVFull()) return;
+    const r = $('#npVideo').getBoundingClientRect(); if (r.width < 20) return;
+    w.style.transition = 'none';
+    Object.assign(w.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+    // keep it inside the Now playing sheet while it scrolls under the top edge
+    const sheet = $('#np .np-in')?.getBoundingClientRect(), t = Math.max(0, (sheet?.top ?? 0) - r.top), bt = Math.max(0, r.bottom - (sheet?.bottom ?? innerHeight));
+    w.style.clipPath = t || bt ? `inset(${t}px 0 ${bt}px 0 round 18px)` : '';
+    requestAnimationFrame(() => { w.style.transition = ''; }); fitVideo();
+  });
+}
+$('#np .np-in').addEventListener('scroll', glueVideo, { passive: true });
+$('#npPanel').addEventListener('scroll', glueVideo, { passive: true });
+window.visualViewport?.addEventListener('resize', () => { if (npOpen) { placeVideo(); glueVideo(); } });
+window.visualViewport?.addEventListener('scroll', glueVideo);
+addEventListener('orientationchange', () => setTimeout(() => { placeVideo(); glueVideo(); }, 250));
 /** Show / hide the picture. Hidden = audio only (keeps playing, uses less data). */
 export function toggleVideoView(quiet) {
   if (!S.cur) return;
