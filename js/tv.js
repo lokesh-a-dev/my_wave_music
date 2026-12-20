@@ -130,7 +130,7 @@ const byId = id => byIdMap.get(id);
 
 /** Channels that pass your filters (country, hide geo-blocked / failed). */
 function visible(list) {
-  return list.filter(c => (!prefs.cc || c.cc === prefs.cc) && (prefs.geo || !c.geo) && !(prefs.bad && isBad(c.id)));
+  return list.filter(c => (!prefs.cc || c.cc === prefs.cc) && (prefs.geo || (!c.geo && c.web !== false)) && !(prefs.bad && isBad(c.id)));
 }
 /** Best first: ones that worked for you, famous ones, ones with a guide picture, 24/7, not region-locked, US/UK/India…, HD. */
 const rank = (a, b) => (works(b.id) - works(a.id)) || (a.hot - b.hot) || (!!showImg(b) - !!showImg(a)) || (!!nowNext(b.id).now - !!nowNext(a.id).now)
@@ -231,10 +231,45 @@ async function peek(c) {
     h.loadSource(c.urls[0]); h.attachMedia(v);
   });
 }
-function watchTiles() {   // queue peeks for tiles as they scroll into view
+function watchTiles() {   // as tiles scroll into view: check the stream answers, and queue a preview picture
   peekIO?.disconnect();
-  peekIO = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { wantPeek(e.target.dataset.ch); peekIO.unobserve(e.target); } }), { root: $('#view'), rootMargin: '100px' });
-  $$('#view .tvt[data-ch]').forEach(t => { if (!t.querySelector('.tvth.has')) peekIO.observe(t); });
+  peekIO = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { const id = e.target.dataset.ch; wantCheck(id); if (!e.target.querySelector('.tvth.has')) wantPeek(id); peekIO.unobserve(e.target); } }), { root: $('#view'), rootMargin: '200px' });
+  $$('#view .tvt[data-ch]').forEach(t => peekIO.observe(t));
+}
+/* stream check: fetch the channel's playlist (a few KB). From your own network, so region-locked and dead channels
+   are found before you tap them. Remembered for 6 hours; at most 4 at a time. */
+const CHECK_TTL = 6 * 3600e3, checkQ = [], checking = new Set();
+function wantCheck(id) {
+  const h = health[id], c = byId(id);
+  if (!c || checking.has(id) || (h && Math.max(h.ck || 0, h.ok || 0, h.bad || 0) > Date.now() - CHECK_TTL)) return;
+  checking.add(id); checkQ.push(c); pumpCheck();
+}
+let checkN = 0;
+function pumpCheck() {
+  while (checkN < 4 && checkQ.length) {
+    const c = checkQ.shift(); checkN++;
+    checkStream(c).then(ok => {
+      const h = health[c.id] || {}; h.ck = Date.now(); health[c.id] = h;
+      if (ok) LS.set('tvh', health); else { mark(c.id, false); dropTile(c.id); }
+    }).finally(() => { checkN--; checking.delete(c.id); pumpCheck(); });
+  }
+}
+async function checkStream(c) {
+  for (const u of c.urls.slice(0, 3)) {
+    const ac = new AbortController(), to = setTimeout(() => ac.abort(), 8000);
+    try {
+      const r = await fetch(u, { signal: ac.signal, cache: 'no-store' });
+      if (r.ok && (await r.text()).includes('#EXT')) return true;
+    } catch { /* blocked, offline or region-locked: try the next stream */ } finally { clearTimeout(to); }
+  }
+  return !navigator.onLine;   // offline right now: don't blame the channel
+}
+function dropTile(id) {
+  if (cur?.id === id) return;
+  $$(`#view .tvt[data-ch="${CSS.escape(id)}"]`).forEach(t => {
+    t.classList.add('bad');
+    if (prefs.bad) { t.classList.add('gone'); setTimeout(() => t.remove(), 350); }
+  });
 }
 
 /* ---------- player ---------- */
@@ -522,7 +557,7 @@ export async function view(el, tokCheck, _arg, params) {
   el.innerHTML = `<div class="hello tvh"><h1>Live TV</h1><button class="pill tvpill" data-tvact="country">${ic('globe')}<span>${prefs.cc ? `${flag(prefs.cc)} ${esc(countryName(prefs.cc))}` : 'English · all countries'}</span>${ic('chd')}</button></div>
     <div class="tvslot"></div><div id="tvinfo" class="tvinfo" hidden></div>
     <form class="tvsearch" id="tvsf"><i>${ic('search')}</i><input id="tvq" type="search" placeholder="Search channels and shows" value="${esc(q)}" autocomplete="off" enterkeyhint="search"><button type="button" class="ib" data-tvact="settings" title="TV settings">${ic('tune')}</button></form>
-    <div class="chips scrollx tvcats">${[['', 'For you'], ['onnow', '📺 On now'], ['hot', '🔥 Hot'], ['fav', '★ Favourites'], ...CATS.filter(x => x[0] !== 'hot')].map(([k, n]) => `<a class="chip ${k === c && !q ? 'on' : ''}" href="#/tv${k ? '?c=' + k : ''}">${esc(n)}</a>`).join('')}</div>
+    <div class="chips scrollx tvcats">${[['', 'For you'], ['movies', '🎬 Movies'], ['onnow', '📺 On now'], ['fav', '★ Favourites'], ...CATS.filter(x => x[0] !== 'hot' && x[0] !== 'movies'), ['hot', '🔥 Popular']].map(([k, n]) => `<a class="chip ${k === c && !q ? 'on' : ''}" href="#/tv${k ? '?c=' + k : ''}">${esc(n)}</a>`).join('')}</div>
     <div id="tvbody"><div class="tvgrid">${Array.from({ length: 12 }, () => '<div class="tvt sk"></div>').join('')}</div></div>`;
   afterRoute(); paintInfo();
   let list;
@@ -536,6 +571,7 @@ export async function view(el, tokCheck, _arg, params) {
   const draw = () => {
     const f = qi.value.trim().toLowerCase();
     if (f) search(list, f, qi.value.trim());
+    else if (c === 'movies') movies(list);
     else if (c) grid(inCat(c, list), c === 'fav' ? 'Favourites' : c === 'onnow' ? 'On now' : CAT_NAME[c] || 'Channels', 'tc', c === 'fav' ? 'Tap ★ on a channel to keep it here.' : '');
     else home(list);
     watchTiles();
@@ -564,12 +600,47 @@ function rowHtml(ctx, title, l, seeAll, big) {
 function home(list) {
   const n = visible(list).length;
   $('#tvbody').innerHTML =
-    rowHtml('trec', 'Continue watching', inCat('recent', list)) +
+    rowHtml('trec', `Continue watching <a href="#" data-tvact="clearrecent" class="tvclr">Clear</a>`, inCat('recent', list)) +
+    movieRow(list) +
     rowHtml('tnow', '📺 On now', uniq(inCat('onnow', list)), 'onnow', true) +
     rowHtml('tfav', '★ Your favourites', inCat('fav', list), 'fav') +
-    rowHtml('thot', '🔥 Hot channels', inCat('hot', list), 'hot') +
     HOME_ROWS.map(k => rowHtml('tr' + k, esc(CAT_NAME[k]), uniq(inCat(k, list)), k)).join('') +
+    rowHtml('thot', '🔥 Popular channels', inCat('hot', list), 'hot') +
     `<p class="muted tvfoot">${n.toLocaleString()} English-only channels${prefs.cc ? ` from ${esc(countryName(prefs.cc))}` : ' from around the world'} · free streams from the public iptv-org list, guide from free XMLTV sources. Some channels may be offline or region-locked; Wave skips those for you.</p>`;
+  S.hooks.reveal?.($('#tvbody'));
+}
+/* ---------- movies: what's playing now on the movie channels, what starts soon, every movie channel ---------- */
+function movieList(list) {
+  const t = nowS(), now = [], soon = [];
+  for (const c of inCat('movies', list)) {
+    const g = nowNext(c.id);
+    if (g.now) now.push({ c, p: g.now, on: true });
+    for (const p of g.later) if (p[0] - t < 3 * 3600) soon.push({ c, p, on: false });
+  }
+  now.sort((a, b) => (works(b.c.id) - works(a.c.id)) || (!!b.p[5] - !!a.p[5]) || (b.p[1] - a.p[1]));   // most time left first
+  soon.sort((a, b) => a.p[0] - b.p[0]);
+  return { now, soon };
+}
+function movieCard(m, ctx, i) {
+  const { c, p, on } = m;
+  return `<button class="tvt mv" data-ch="${esc(c.id)}" data-tctx="${ctx}" data-i="${i}" title="${esc(p[2])} · ${esc(c.name)}">
+    <div class="tvth ${p[5] ? 'has' : ''}" style="--g:${grad(p[2])}">${p[5] ? `<img class="tvsnap guide" src="${esc(p[5])}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}
+      <div class="tvth-lg">${c.logo ? `<img class="tvlg" src="${esc(c.logo)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}<span>${esc(initials(c.name))}</span></div>
+      <span class="tvt-live">${on ? `<i></i>${minsLeft(p)} min left` : `Starts ${hhmm(p[0])}`}</span>${on ? `<i class="tvt-pr"><i style="width:${pct(p)}%"></i></i>` : ''}</div>
+    <span class="tvt-n">${esc(p[2])}</span><span class="tvt-now">${esc(p[3] || p[4] || '')}</span><span class="tvt-nx">${esc(c.name)}</span></button>`;
+}
+function movieRow(list) {
+  const { now } = movieList(list); if (!now.length) return '';
+  LISTS.tmv = now.map(m => m.c);
+  return `<section class="tvrow big"><h2>🎬 Movies on now <a href="#/tv?c=movies">See all</a></h2><div class="tvcar">${now.slice(0, 14).map((m, i) => movieCard(m, 'tmv', i)).join('')}</div></section>`;
+}
+function movies(list) {
+  const { now, soon } = movieList(list), chans = inCat('movies', list);
+  LISTS.tmvn = now.map(m => m.c); LISTS.tmvs = soon.map(m => m.c);
+  $('#tvbody').innerHTML = `${now.length ? `<h2 class="tvgh">🎬 Playing now <span class="muted">${now.length}</span></h2><div class="tvgrid mvgrid">${now.map((m, i) => movieCard(m, 'tmvn', i)).join('')}</div>` : ''}
+    ${soon.length ? `<h2 class="tvgh">⏰ Starting soon</h2><div class="tvcar mvsoon">${soon.slice(0, 30).map((m, i) => movieCard(m, 'tmvs', i)).join('')}</div>` : ''}
+    <div id="tvmvch"></div>`;
+  grid(chans, 'All movie channels', 'tc', 'No movie channels match your filters.', '#tvmvch');
   S.hooks.reveal?.($('#tvbody'));
 }
 function grid(l, title, ctx, emptyText, into = '#tvbody') {
@@ -614,6 +685,7 @@ document.addEventListener('click', e => {
   const t = e.target.closest('.tvt[data-ch]');
   const sh = e.target.closest('.tvshow[data-show]');
   if (sh) { const s = SHOWS[+sh.dataset.show]; if (s) { start(s.c, LISTS.tshow); if (!s.on) toast(`“${s.p[2]}” starts at ${hhmm(s.p[0])} on ${s.c.name}`); $('#view').scrollTo({ top: 0, behavior: 'smooth' }); } return; }
+  if (t?.classList.contains('mv') && t.dataset.tctx === 'tmvs') toast(`${t.querySelector('.tvt-n').textContent} · ${t.querySelector('.tvt-live').textContent.toLowerCase()} on ${t.querySelector('.tvt-nx').textContent}`);
   if (t) { const l = LISTS[t.dataset.tctx] || []; const ch = l[+t.dataset.i] || byId(t.dataset.ch); if (ch) { start(ch, l); $('#view').scrollTo({ top: 0, behavior: 'smooth' }); } return; }
   const a = e.target.closest('[data-tvact]'); if (!a) return;
   e.preventDefault();
@@ -624,6 +696,7 @@ document.addEventListener('click', e => {
   else if (k === 'country') countryDialog();
   else if (k === 'settings') settingsMenu(a);
   else if (k === 'reload') { all = null; S.hooks.refresh(); }
+  else if (k === 'clearrecent') clearRecent();
   else if (k === 'playall') { const l = LISTS[a.dataset.ctx]; if (l?.length) { start(l[0], l); $('#view').scrollTo({ top: 0, behavior: 'smooth' }); } }
 });
 document.addEventListener('contextmenu', e => {
@@ -633,8 +706,14 @@ document.addEventListener('contextmenu', e => {
     { icon: 'globe', label: `More from ${countryName(ch.cc)}`, fn: () => { prefs.cc = ch.cc; saveP(); location.hash = '#/tv'; S.hooks.refresh(); } }], { title: ch.name, sub: `${flag(ch.cc)} ${countryName(ch.cc)}`, art: ch.logo });
 });
 
+export function clearRecent() {
+  if (!recent.length) return toast('Watch history is already empty');
+  const was = recent; recent = []; LS.set('tvrecent', recent);
+  if (location.hash.startsWith('#/tv')) S.hooks.refresh();
+  toast('Watch history cleared', { label: 'Undo', fn: () => { recent = was; LS.set('tvrecent', recent); if (location.hash.startsWith('#/tv')) S.hooks.refresh(); } });
+}
 function countryDialog() {
-  const counts = {}; for (const c of all || []) if ((prefs.geo || !c.geo)) counts[c.cc] = (counts[c.cc] || 0) + 1;
+  const counts = {}; for (const c of all || []) if ((prefs.geo || (!c.geo && c.web !== false))) counts[c.cc] = (counts[c.cc] || 0) + 1;
   const list = Object.entries(counts).sort((a, b) => b[1] - a[1]);
   modal(`<h3>Channels from</h3><input type="search" id="ccq" placeholder="Find a country" autocomplete="off">
     <div class="cclist" id="ccl"></div><div class="btns"><button class="btn sec" data-x>Close</button></div>`, b => {
@@ -649,11 +728,12 @@ function countryDialog() {
 function settingsMenu(anchor) {
   const tg = (k, label, inv) => ({ icon: (inv ? !prefs[k] : prefs[k]) ? 'check' : 'close', label, fn: () => { prefs[k] = !prefs[k]; saveP(); S.hooks.refresh(); } });
   openMenu(anchor, [
-    tg('geo', 'Hide region-locked channels', true),
+    tg('geo', 'Hide channels that may not play here', true),
     tg('bad', 'Hide channels that didn’t load today'),
     tg('auto', 'Skip to the next channel when one fails'),
     { icon: 'hd', label: `Quality: ${{ auto: 'Auto', saver: 'Data saver', best: 'Best' }[prefs.q]}`, fn: () => qualityMenu(anchor) },
     { icon: 'image', label: `Live previews: ${{ wifi: 'Wi-Fi only', always: 'Always', off: 'Off' }[prefs.thumbs]}`, fn: () => openMenu(anchor, [['wifi', 'On Wi-Fi only (recommended)'], ['always', 'Always (uses mobile data)'], ['off', 'Off']].map(([k, n]) => ({ label: n, cur: prefs.thumbs === k, fn: () => { prefs.thumbs = k; saveP(); toast(`Live previews: ${n}`); if (k !== 'off') pumpPeek(); } })), { title: 'Live previews', sub: 'A quick muted look at channels without a guide picture' }) },
+    { icon: 'close', label: 'Clear watch history', fn: clearRecent },
     { icon: 'refresh', label: 'Give failed channels another try', fn: () => { health = {}; LS.set('tvh', health); toast('All channels will be tried again'); S.hooks.refresh(); } },
     { icon: 'globe', label: 'Choose country…', fn: countryDialog },
   ], { title: 'TV settings', sub: 'Live TV' });

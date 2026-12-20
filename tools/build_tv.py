@@ -9,17 +9,81 @@ Runs on GitHub Actions every few hours (.github/workflows/tv-data.yml) and can b
 
 Only free, public sources are used:
   - https://iptv-org.github.io/api/  (channels, feeds, streams, logos, blocklist)
-  - guide data in the standard XMLTV format from epg.kanya.io (iptv-org channel ids) and i.mjh.nz (Pluto TV)
+  - guide data in the standard XMLTV format from epg.kanya.io (iptv-org channel ids) and i.mjh.nz (Plex, Samsung TV Plus
+    and Roku guides, matched to our channels by name)
+
+Every stream is checked (does it answer, and may a web page play it?) so dead ones never reach the app.
+Streams through "jmp2.uk" are left out: that relay hands out US-only Pluto / Samsung sessions to anyone, which gets
+around the services' own country limits.
 """
-import gzip, io, json, os, re, sys, time, urllib.request
+import gzip, io, json, os, re, sys, time, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
 API = 'https://iptv-org.github.io/api/'
-GUIDES = [  # (url, how its channel ids map to ours)
+GUIDES = [  # (url, how its channel ids map to ours: iptv-org ids, or by channel name for channels still without a guide)
     ('https://epg.kanya.io/us/guide.xml.gz', 'iptv'),
-    ('https://i.mjh.nz/PlutoTV/all.xml.gz', 'plu'),
+    ('https://i.mjh.nz/SamsungTVPlus/all.xml.gz', 'name'),
+    ('https://i.mjh.nz/Plex/all.xml.gz', 'name'),
+    ('https://i.mjh.nz/Roku/all.xml.gz', 'name'),
 ]
+SITE = 'https://lokesh-a-dev.github.io'   # the app's address: streams must allow web pages from here (CORS)
+RELAY = re.compile(r'^https://jmp2\.uk/')
+
+
+def norm(name):   # "Sky News HD" / "SKY NEWS" → "skynews"
+    return re.sub(r'\b(hd|tv|channel|the|us|usa)\b', '', re.sub(r'[^a-z0-9 ]', ' ', (name or '').lower())).replace(' ', '')
+
+
+EN_CC = ('US', 'GB', 'CA', 'IN', 'AU', 'IE', 'NZ', 'SG')   # Samsung guide ids start with the country: prefer these
+FOREIGN = set('de la el los las una del por para con und der die das nicht ist le les des une est il della che sono het een och på og di gli nel per un dei delle sua suo ein eine im zu se lo y en du au'.split())
+ENGLISH = set('the and of a to in is with for on his her their from at an'.split())
+
+
+def english(text):
+    w = re.findall(r"[a-zà-ÿ']+", (text or '').lower())
+    f, e = sum(x in FOREIGN for x in w), sum(x in ENGLISH for x in w)
+    return f < 2 or e > f
+
+
+def pick_names(raw, byname, covered):
+    """guide channel id → our channel id, one guide channel per channel (the US / UK / … version when there are several)."""
+    best = {}
+    for gid, name in re.findall(rb'<channel id="([^"]+)">\s*<display-name[^>]*>([^<]*)<', raw):
+        gid, name = gid.decode(), name.decode('utf-8', 'replace')
+        cid = byname.get(norm(name))
+        if not cid or cid in covered:
+            continue
+        score = 0 if gid[:2] in EN_CC else 1
+        if cid not in best or score < best[cid][0]:
+            best[cid] = (score, gid)
+    return {gid: cid for cid, (_, gid) in best.items()}
+
+
+def probe(url):
+    """(works, web) for one stream: the playlist answers, and a web page may read it.
+    web=False streams can still play in browsers with built-in HLS (Safari, Samsung Internet)."""
+    def fetch(u):
+        req = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36', 'Origin': SITE})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            body = r.read(200_000).decode('utf-8', 'replace')
+            acao = r.headers.get('Access-Control-Allow-Origin') or ''
+            return r.status, body, acao in ('*', SITE), r.geturl()
+    try:
+        st, body, web, final = fetch(url)
+        if st != 200 or '#EXTM3U' not in body[:200]:
+            return False, False
+        if '#EXT-X-STREAM-INF' in body:   # a master playlist: the first variant has to answer too
+            v = next((l.strip() for l in body.splitlines() if l.strip() and not l.startswith('#')), '')
+            if v:
+                st2, body2, web2, _ = fetch(urllib.parse.urljoin(final, v))
+                if st2 != 200 or '#EXT' not in body2[:300]:
+                    return False, False
+                web = web and web2
+        return True, web
+    except Exception:
+        return False, False
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data')
 HOURS_AHEAD, MAX_PROGS = 10, 10
 ADULT = re.compile(r'playboy|hustler|penthouse|brazzers|erotic|adult|xxx|vivid|dorcel|redlight|private tv|venus|sexy|18\+|nsfw|porn|nude', re.I)
@@ -68,7 +132,7 @@ def build_channels():
         ch = channels[cid]
         if ch.get('is_nsfw') or ch.get('closed') or ADULT.search(ch.get('name') or ''):
             continue
-        if not url.startswith('https://') or s.get('user_agent') or s.get('referrer'):
+        if not url.startswith('https://') or s.get('user_agent') or s.get('referrer') or RELAY.match(url):
             continue   # browsers can't send custom headers, and http is blocked on an https site
         feed = feeds.get((cid, s.get('feed'))) or main_feed.get(cid)
         if not feed or feed.get('languages') != ['eng']:
@@ -87,13 +151,31 @@ def build_channels():
         c['geo'] = c['geo'] and geo
         c['part'] = c['part'] and part
         c['epg'].append(f"{cid}@{feed['id']}")
-        m = re.search(r'jmp2\.uk/(plu|sam)-([^./?]+)', url)
-        if m:
-            c['epg'].append(f'{m.group(1)}:{m.group(2)}')
     for c in out.values():
         c['urls'] = [u for _, _, u in sorted(c['urls'])]   # streams that aren't region-locked / part-time first
         c['epg'] = sorted(set(c['epg']))
+    check_streams(out)
     return out
+
+
+def check_streams(out):
+    """Drop streams that don't answer; put ones a web page can play first. Skipped if the network itself looks broken."""
+    urls = sorted({u for c in out.values() for u in c['urls']})
+    with ThreadPoolExecutor(64) as ex:
+        res = dict(zip(urls, ex.map(probe, urls)))
+    good = sum(1 for ok, _ in res.values() if ok)
+    print(f'streams: {good}/{len(urls)} answer, {sum(1 for ok, w in res.values() if ok and w)} playable in any browser', file=sys.stderr)
+    if good < len(urls) * 0.2:
+        print('too few streams answered: keeping the list unchecked', file=sys.stderr)
+        return
+    for cid in list(out):
+        c = out[cid]
+        ok = [u for u in c['urls'] if res[u][0]]
+        if not ok:
+            del out[cid]
+            continue
+        c['urls'] = sorted(ok, key=lambda u: not res[u][1])   # web-playable first (stable: keeps the earlier order)
+        c['web'] = any(res[u][1] for u in ok)
 
 
 def ts(s):  # "20261220030723 +0000" → unix seconds
@@ -106,6 +188,9 @@ def build_epg(chs):
     for c in chs.values():
         for k in c['epg']:
             want[k] = c['id']
+    byname = {}
+    for c in chs.values():
+        byname.setdefault(norm(c['name']), c['id'])
     now, until = time.time(), time.time() + HOURS_AHEAD * 3600
     progs = {}
     for url, kind in GUIDES:
@@ -115,16 +200,17 @@ def build_epg(chs):
             print('guide failed:', url, e, file=sys.stderr)
             continue
         n = 0
+        names = pick_names(raw, byname, set(progs)) if kind == 'name' else {}   # by name: only channels no earlier guide covered
         for _, el in ET.iterparse(io.BytesIO(raw), events=('end',)):
             if el.tag != 'programme':
                 if el.tag == 'channel':
                     el.clear()
                 continue
             gid = el.get('channel') or ''
-            key = gid if kind == 'iptv' else f'{kind}:{gid}'
-            cid = want.get(key)
-            if not cid and kind == 'iptv':
-                cid = want.get(gid.split('@')[0] + '@SD')
+            if kind == 'name':
+                cid = names.get(gid)
+            else:
+                cid = want.get(gid) or want.get(gid.split('@')[0] + '@SD')
             if cid:
                 try:
                     a, b = ts(el.get('start')), ts(el.get('stop'))
@@ -132,9 +218,9 @@ def build_epg(chs):
                     a = b = 0
                 if b > now and a < until:
                     t = (el.findtext('title') or '').strip()
-                    if t and not ADULT.search(t):
-                        sub = (el.findtext('sub-title') or '').strip()
-                        desc = re.sub(r'\s+', ' ', (el.findtext('desc') or '').strip())
+                    sub = (el.findtext('sub-title') or '').strip()
+                    desc = re.sub(r'\s+', ' ', (el.findtext('desc') or '').strip())
+                    if t and not ADULT.search(t) and english(f'{t} {sub} {desc}'):
                         if len(desc) > 120:
                             desc = desc[:117].rsplit(' ', 1)[0] + '…'
                         icon = el.find('icon')

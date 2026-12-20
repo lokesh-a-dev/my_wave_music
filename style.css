@@ -804,3 +804,29 @@ body.vfull{overflow:hidden}
  .tvsh-im{width:96px}
  #tvmini .tvbox [data-tv=listen]{display:none}
 }
+/* phone TV page: the top bar only holds the menu button there; no empty blurred box when you scroll */
+@media(max-width:860px){
+ body[data-mode=tv] #top,body[data-mode=tv] #top.scrolled{background:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;box-shadow:none!important;transition:opacity .25s}
+ body[data-mode=tv] #top.scrolled{opacity:0;pointer-events:none}
+ body[data-mode=tv] #top.scrolled>*{pointer-events:none}
+}
+/* TV v3: movies, dead channels fade out, clear history */
+.tvt.gone{opacity:0;transform:scale(.9);transition:opacity .3s,transform .3s;pointer-events:none}
+.tvrow h2 .tvclr{font-size:13px;color:var(--mute);margin-left:auto}
+.tvt.mv .tvt-n{font-size:15px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.25;min-height:2.5em}
+.tvt.mv .tvt-now{color:var(--mute);font-size:12px}
+.tvt.mv .tvt-nx{color:var(--acc);font-weight:600}
+.tvt.mv .tvt-live>i{background:#ef4444}
+.mvgrid{grid-template-columns:repeat(auto-fill,minmax(230px,1fr));margin-bottom:22px}
+.mvsoon{margin-bottom:22px}.mvsoon .tvt{width:220px}
+.tvgh{display:flex;align-items:baseline;gap:8px}
+@media(max-width:860px){
+ .mvgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .mvsoon .tvt{width:172px}
+ .tvt.mv .tvt-n{font-size:14px}
+ .tvt{-webkit-tap-highlight-color:transparent}
+ .tvt:hover{transform:none;box-shadow:none}
+ .tvcar{scroll-padding-left:2px;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+ .tvrow h2{font-size:18px}
+ .tvslot.on{box-shadow:0 8px 18px -12px #000}
+}
