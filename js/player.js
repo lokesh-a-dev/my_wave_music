@@ -128,11 +128,12 @@ async function autoRadio() {
   if (!S.cur) return false;
   try {
     const v = !!S.cur.v;
-    const { tracks } = await searchTracks(v ? S.cur.artist : `${S.cur.artist} songs`, { songs: !v, bg: true });
+    // videos: carry on with new uploads from your learning channels (no search, nothing random)
+    const tracks = v ? await (await import('./learn.js')).feed('') : (await searchTracks(`${S.cur.artist} songs`, { songs: true, bg: true })).tracks;
     const seen = new Set([...S.queue.map(t => t.id), ...S.history.slice(0, 30).map(t => t.id)]);
     const add = keep(tracks).filter(t => !seen.has(t.id)).slice(0, 12);
     if (!add.length) return false;
-    S.queue.push(...add); toast(`Autoplay: more from ${S.cur.artist}`); if (npOpen) renderNPPanel(); return true;
+    S.queue.push(...add); toast(v ? 'Autoplay: more from your learning channels' : `Autoplay: more from ${S.cur.artist}`); if (npOpen) renderNPPanel(); return true;
   } catch { return false; }
 }
 export function toggleShuffle() { shuffleOn = !shuffleOn; $$('.js-shuf').forEach(b => b.classList.toggle('on', shuffleOn)); toast(shuffleOn ? 'Shuffle on' : 'Shuffle off'); }

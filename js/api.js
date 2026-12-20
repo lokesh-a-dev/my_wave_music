@@ -159,6 +159,26 @@ export async function playlistTracks(id, video = false, pages = 4) {
   }, { days: 7 });
 }
 
+/** A channel from its @handle: 1 unit, kept for a year. null if there is no such channel. */
+export async function channelByHandle(h) {
+  h = '@' + String(h).replace(/^@/, '');
+  return cached(`ch|${h.toLowerCase()}`, async () => {
+    const j = await api('channels', { part: 'snippet', forHandle: h, fields: 'items(id,snippet(title,thumbnails/default/url))' });
+    const c = j.items?.[0]; return c ? { id: c.id, title: dec(c.snippet.title), art: c.snippet.thumbnails?.default?.url || '' } : null;
+  }, { days: 365 });
+}
+/** A channel's newest uploads without Shorts (its "UULF" list; plain uploads list as a fallback): 1 unit, fresh for 6 h. */
+export async function channelLatest(id, n = 8) {
+  return cached(`up|${id}|${n}`, async () => {
+    const get = pl => api('playlistItems', { part: 'snippet,contentDetails', playlistId: pl + id.slice(2), maxResults: n, fields: 'items(snippet(title,channelTitle),contentDetails(videoId,videoPublishedAt))' });
+    let j; try { j = await get('UULF'); } catch (e) { if (/QUOTA|BADKEY|NOKEY|OFFLINE/.test(e.message)) throw e; j = await get('UU'); }
+    return (j.items || []).filter(i => i.contentDetails?.videoId && !/^(Private|Deleted) video$/.test(i.snippet?.title || ''))
+      .map(i => ({ id: i.contentDetails.videoId, title: dec(i.snippet.title), ch: dec(i.snippet.channelTitle || ''), at: i.contentDetails.videoPublishedAt || '' }));
+  }, { days: 0.25 });
+}
+/** Length, views and "plays here" for many videos at once (1 unit per 50). */
+export const videoDetails = ids => details([...new Set(ids)]);
+
 /** Songs from pasted YouTube links / ids (1 quota unit per 50, no search). */
 export async function tracksById(ids, video = false) {
   ids = [...new Set(ids)].slice(0, 50); if (!ids.length) return [];

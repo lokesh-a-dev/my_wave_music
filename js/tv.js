@@ -360,18 +360,54 @@ function onBoxClick(e) {
    Wave draws them itself (the browser's own captions sit under the controls and don't scale with the player):
    the chosen track is kept "hidden" so its cues still arrive, and each cue change is written into .tvcap. */
 const CAP_SIZE = { s: 0.8, m: 1, l: 1.3 };
-let capTrack = null, capGuard = false;
+let capTrack = null, capGuard = false, capOn = [];   // capOn: every track we listen to (old channels leave tracks behind)
 const capTracks = () => (video ? [...video.textTracks].filter(t => t.kind === 'captions' || t.kind === 'subtitles') : []);
-const pickTrack = ts => ts.find(t => /^en|english/i.test(t.language || '') && /english|^en|cc1|caption/i.test(t.label || 'en')) || ts.find(t => /^en/i.test(t.language || '')) || ts[0] || null;
+const isEn = t => /^en|english/i.test(t.language || '') || /english|^cc1$/i.test(t.label || '');
+const pickTrack = ts => ts.find(t => isEn(t) && /english|^en|cc1|caption/i.test(t.label || 'en')) || ts.find(isEn) || ts[0] || null;
 function cueText(c) {   // plain text: no <i>/<b>/{\an8} tags, no stray spaces
   return (c.text || '').replace(/<[^>]*>/g, '').replace(/\{[^}]*\}/g, '').replace(/&nbsp;/g, ' ').replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').trim();
 }
-function drawCap() {
+/* What the stream says right now: the chosen track first, else any English (or unnamed) track that has words. */
+function capNow() {
+  const row = c => (typeof c.line === 'number' && c.line >= 0 ? c.line : 99);   // screen row: the browser lists cues in any order
+  const read = t => { try { return t?.activeCues ? [...t.activeCues].sort((a, b) => row(a) - row(b) || a.startTime - b.startTime).map(cueText).filter(Boolean).join('\n') : ''; } catch { return ''; } };
+  let txt = read(capTrack);
+  if (!txt) for (const t of capOn) if (t !== capTrack && (isEn(t) || !t.language) && (txt = read(t))) { capTrack = t; break; }
+  return txt;
+}
+/* TV "roll-up" captions arrive a few letters at a time. Show finished lines at once and hold a growing line
+   until its phrase ends (punctuation, a long enough chunk, or a short pause), so words don't trickle in. */
+let capRaw = '', capShown = '', capT = 0, capHide = 0, capAt = 0;
+function paintCap(txt) {
   const el = box && $('.tvcap', box); if (!el) return;
-  const txt = prefs.cap && capTrack?.activeCues ? [...capTrack.activeCues].map(cueText).filter(Boolean).join('\n') : '';
-  const sp = el.firstElementChild;
+  txt = txt.split('\n').slice(-3).join('\n');
+  capShown = txt; capAt = Date.now(); const sp = el.firstElementChild;
   if (sp.textContent !== txt) sp.textContent = txt;
   el.hidden = !txt;
+}
+function drawCap() {
+  if (!box) return;
+  const raw = prefs.cap ? capNow() : '';
+  clearTimeout(capT);
+  if (!raw) {   // roll-up blinks empty between lines: wait a moment before hiding
+    capRaw = ''; clearTimeout(capHide);
+    if (!prefs.cap) return paintCap('');
+    capHide = setTimeout(() => { if (!capRaw) paintCap(''); }, 900); return;
+  }
+  clearTimeout(capHide);
+  const prev = capRaw; capRaw = raw;
+  const lines = raw.split('\n'), last = lines[lines.length - 1], pl = prev.split('\n').pop();
+  const growing = prev && raw.length > prev.length && (raw.startsWith(prev) || (pl && last !== pl && last.startsWith(pl)));   // more letters, or a new line just begun
+  const done = /[.?!…:;,"')\]♪]$/.test(last) || Date.now() - capAt > 1500;   // phrase ended, or held long enough
+  if (!growing || done) return paintCap(raw);
+  const steady = lines.slice(0, -1).join('\n');                             // the finished lines above it
+  if (steady && !capShown.startsWith(steady)) paintCap(steady);
+  capT = setTimeout(() => { if (capRaw === raw) paintCap(raw); }, 650);
+}
+function listenAll(ts) {
+  for (const t of capOn) if (!ts.includes(t)) t.removeEventListener('cuechange', drawCap);
+  for (const t of ts) if (!capOn.includes(t)) t.addEventListener('cuechange', drawCap);
+  capOn = ts;
 }
 function applyCaptions() {
   if (!video || capGuard) return;
@@ -383,14 +419,28 @@ function applyCaptions() {
       const want = prefs.cap ? Math.max(0, i) : -1;
       if (hls.subtitleTrack !== want) hls.subtitleTrack = want;
     }
-    const ts = capTracks(), pick = prefs.cap ? pickTrack(ts) : null;
-    for (const t of ts) { const m = t === pick ? 'hidden' : 'disabled'; if (t.mode !== m) t.mode = m; }
-    if (capTrack !== pick) { capTrack?.removeEventListener('cuechange', drawCap); capTrack = pick; capTrack?.addEventListener('cuechange', drawCap); }
+    const ts = capTracks();
+    // every caption track stays "hidden" while captions are on: cues keep arriving on whichever one this channel uses
+    for (const t of ts) { const m = prefs.cap ? 'hidden' : 'disabled'; if (t.mode !== m) t.mode = m; }
+    listenAll(prefs.cap ? ts : []);
+    if (!prefs.cap) capTrack = null; else if (!capTrack || !ts.includes(capTrack)) capTrack = pickTrack(ts);
     const b = $('[data-tv="cc"]', box);
     if (b) { b.classList.toggle('on', !!prefs.cap); b.classList.toggle('none', !ts.length); b.title = !ts.length ? 'Captions (this channel isn’t sending any)' : `Captions${prefs.cap ? ' on' : ' off'} (C)`; }
     box?.style.setProperty('--cs', CAP_SIZE[prefs.capsize || 'm']);
   } finally { capGuard = false; }
   drawCap();
+}
+/** Channel change: forget the old channel's captions (its cues would otherwise show over the new one). */
+function clearCaps() {
+  listenAll([]); capTrack = null; capRaw = ''; clearTimeout(capT); clearTimeout(capHide); paintCap('');
+  if (!video) return;
+  capGuard = true;
+  try {
+    for (const t of capTracks()) {
+      try { if (t.mode === 'disabled') t.mode = 'hidden'; for (const c of [...(t.cues || [])]) t.removeCue(c); } catch { /* read-only track */ }
+      t.mode = 'disabled';
+    }
+  } finally { capGuard = false; }
 }
 export function toggleCaptions() {
   prefs.cap = !prefs.cap; saveP(); applyCaptions();
@@ -408,13 +458,12 @@ export function toggleListen(on = !listening) {
   applyQuality(); paintInfo(); landscape();
   toast(on ? 'Listening only: picture off, lowest quality' : 'Picture back on');
 }
-/** Swipe left / right on the picture to change channel, double-tap for full screen. */
+/** Double-tap the picture for full screen. (No swipe-to-change-channel: a stray swipe in full screen kept switching channels.) */
 function gestures() {
   let x0 = 0, y0 = 0, t0 = 0, lastTap = 0;
   box.addEventListener('touchstart', e => { const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; t0 = Date.now(); }, { passive: true });
   box.addEventListener('touchend', e => {
     const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0;
-    if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - t0 < 600) { step(dx < 0 ? 1 : -1); return; }
     if (Math.abs(dx) < 10 && Math.abs(dy) < 10 && !e.target.closest('button,input')) {
       if (Date.now() - lastTap < 300) { fullscreen(); lastTap = 0; } else lastTap = Date.now();
     }
@@ -455,8 +504,7 @@ export async function start(ch, list, si = 0, retry = false) {
 }
 function autoplayBlocked(e) { if (e?.name === 'NotAllowedError') { box.classList.remove('wait'); setPP(); pokeOv(); } }
 function teardown() {
-  capTrack?.removeEventListener('cuechange', drawCap); capTrack = null;
-  if (box) { const c = $('.tvcap', box); if (c) { c.hidden = true; c.firstElementChild.textContent = ''; } }
+  clearCaps();
   if (hls) { try { hls.destroy(); } catch { /* already gone */ } hls = null; }
   video.removeAttribute('src'); try { video.load(); } catch { /* nothing loaded */ }
 }

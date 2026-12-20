@@ -6,6 +6,7 @@ import { S, isLiked, persist, songsOnly, videosOnly } from './state.js';
 import { trending, searchTracks, searchPlaylists, playlistTracks } from './api.js';
 import { row, vcard, rowsHtml, carHtml, vgridHtml, vcarHtml, skel, mosaic, totalDur, setTint, apiFail, moodTiles, empty, VCATS } from './render.js';
 import { moveQueue } from './player.js';
+import { TOPICS, channels, feed } from './learn.js';
 import { LANGS, langSearch, langOpt, keep, isExplicit, inLang, mix, mixSeq, weave, artistLang, mixLabel } from './lang.js';
 
 const cover = (cls, bg, icon) => `<div class="${cls}" style="background:${bg}">${ic(icon)}</div>`;
@@ -75,25 +76,22 @@ export const Views = {
   /* ---------------- VIDEOS HOME ---------------- */
   async videos(el, tokCheck, _a, params) {
     setTint(350);
-    const c = params.get('c') ?? '', hist = videosOnly(S.history);
-    el.innerHTML = `<div class="hello"><h1>Videos</h1><span class="pill">${ic('video')}Watch</span></div>
-      <div class="chips scrollx">${VCATS.map(([id, n]) => `<a class="chip ${id === c ? 'on' : ''}" href="#/videos${id ? '?c=' + id : ''}">${esc(n)}</a>`).join('')}</div>
-      ${!c && hist.length ? `<h2>Continue watching <a href="#/history?k=videos">Show all</a></h2>${vcarHtml(hist.slice(0, 12), 'vh')}` : ''}
-      ${!c && S.later.length ? `<h2>Watch later <a href="#/later">Show all</a></h2>${vcarHtml(S.later.slice(0, 12), 'vl')}` : ''}
-      <div id="vT"><h2>${c ? esc(VCATS.find(x => x[0] === c)?.[1] || 'Trending') : 'Trending now'}</h2>${skel(8, 'video')}</div>`;
+    const c = params.get('c') ?? '', only = params.get('ch') || '', hist = videosOnly(S.history), tname = TOPICS.find(x => x[0] === c)?.[1] || 'For you';
+    const href = (t, ch) => '#/videos' + (t || ch ? '?' + new URLSearchParams({ ...(t && { c: t }), ...(ch && { ch }) }) : '');
+    el.innerHTML = `<div class="hello"><h1>Videos</h1><span class="pill">${ic('video')}Learn</span></div>
+      <div class="chips scrollx">${TOPICS.map(([id, n]) => `<a class="chip ${id === c ? 'on' : ''}" href="${href(id)}">${esc(n)}</a>`).join('')}<button class="chip" data-act="vchannels">${ic('tune')}Channels</button></div>
+      <div class="chrow scrollx" id="vC"></div>
+      ${!c && !only && hist.length ? `<h2>Continue watching <a href="#/history?k=videos">Show all</a></h2>${vcarHtml(hist.slice(0, 12), 'vh')}` : ''}
+      ${!c && !only && S.later.length ? `<h2>Watch later <a href="#/later">Show all</a></h2>${vcarHtml(S.later.slice(0, 12), 'vl')}` : ''}
+      <div id="vT"><h2>New in ${esc(tname)}</h2>${skel(8, 'video')}</div>`;
     try {
-      const all = (await trending(c, true)).filter(t => !isExplicit(t)), mine = keep(all), tr = mine.length >= 8 ? mine : all; if (!tokCheck()) return;
-      $('#vT').innerHTML = `<h2>${c ? esc(VCATS.find(x => x[0] === c)?.[1] || 'Trending') : 'Trending now'} <a href="#" data-playall="vt">Play all</a></h2>${tr.length ? vgridHtml(tr, 'vt') : empty('video', 'Nothing trending in this category right now.')}`;
+      const chs = await channels(c); if (!tokCheck()) return;
+      $('#vC').innerHTML = chs.map(x => `<a class="chav ${x.id === only ? 'on' : ''}" href="${href(c, x.id === only ? '' : x.id)}" title="${esc(x.title)}">${x.art ? `<img src="${esc(x.art)}" alt="" loading="lazy">` : `<span style="background:${grad(x.title)}"></span>`}<small>${esc(x.title)}</small></a>`).join('');
+      const tr = (await feed(c, only)).filter(t => !isExplicit(t)); if (!tokCheck()) return;
+      const name = only ? chs.find(x => x.id === only)?.title || 'Channel' : `New in ${tname}`;
+      $('#vT').innerHTML = `<h2>${esc(name)} ${tr.length ? '<a href="#" data-playall="vt">Play all</a>' : ''}</h2>${tr.length ? vgridHtml(tr.slice(0, 60), 'vt') : empty('video', 'No new videos from these channels yet.')}`;
       S.hooks.reveal($('#vT'));
-    } catch (e) {
-      if (!tokCheck()) return;
-      // Some categories have no chart in some regions → fall back to a search.
-      try {
-        const n = VCATS.find(x => x[0] === c)?.[1] || 'trending';
-        const { tracks } = await searchTracks(n + ' videos', { songs: false, bg: true }); if (!tokCheck()) return;
-        $('#vT').innerHTML = `<h2>${esc(n)}</h2>${vgridHtml(tracks, 'vt')}`; S.hooks.reveal($('#vT'));
-      } catch { apiFail($('#vT'), e); }
-    }
+    } catch (e) { if (tokCheck()) apiFail($('#vT'), e); }
   },
 
   /* ---------------- SEARCH ---------------- */
@@ -102,7 +100,7 @@ export const Views = {
     setTint(f === 'videos' ? 340 : 200);
     if (!q) {
       el.innerHTML = `<h1>Search</h1>${S.recent.length ? `<h2>Recent searches <a href="#" data-clearrecent>Clear all</a></h2><div class="chips">${S.recent.slice(0, 12).map(r => `<span class="chip rc"><a href="#/search/${encodeURIComponent(r)}${f === 'videos' ? '?f=videos' : ''}">${esc(r)}</a><button data-delrecent="${esc(r)}" title="Remove">${ic('close')}</button></span>`).join('')}</div>` : ''}
-        ${f === 'videos' ? `<h2>Explore videos</h2><div class="tiles">${VCATS.slice(1).map(([id, n]) => `<a class="tile" href="#/videos?c=${id}" style="background:${grad(n + 'v')}">${esc(n)}</a>`).join('')}</div>` : `<h2>Browse all</h2>${moodTiles()}`}`;
+        ${f === 'videos' ? `<h2>Explore videos</h2><div class="tiles">${TOPICS.slice(1).map(([id, n]) => `<a class="tile" href="#/videos?c=${id}" style="background:${grad(n + 'v')}">${esc(n)}</a>`).join('')}</div>` : `<h2>Browse all</h2>${moodTiles()}`}`;
       if (matchMedia('(pointer:fine)').matches) $('#gq').focus();
       return;
     }
