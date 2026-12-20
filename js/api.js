@@ -44,23 +44,26 @@ export const canBackground = () => { const u = usage(); return u.searches < u.ma
    (or is rejected) is skipped until YouTube's daily reset at midnight Pacific time. */
 const KEYS = [...new Set([...(CFG.ytKeys || []), CFG.ytKey].filter(Boolean))];
 const ptDay = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
-const spent = LS.get('keyspent', {});            // key -> Pacific day it ran out
-const usable = () => KEYS.filter(k => spent[k] !== ptDay());
-const markSpent = k => { spent[k] = ptDay(); LS.set('keyspent', spent); };
+/* Search has its own small daily limit (100 a day here) apart from the 10,000-unit total, so every key is tracked for searches and for
+   everything else separately: a key whose searches are used up still serves videos, playlists and channels, and the next key takes the searches. */
+const spent = LS.get('keyspent2', {});           // 'key|s' (searches) / 'key|a' (all other calls) -> Pacific day it ran out
+const bucket = ep => (ep === 'search' ? 's' : 'a');
+const usable = ep => KEYS.filter(k => spent[k + '|' + bucket(ep)] !== ptDay());
+const markSpent = (k, ep, all) => { const d = ptDay(); spent[k + '|' + bucket(ep)] = d; if (all) { spent[k + '|s'] = d; spent[k + '|a'] = d; } LS.set('keyspent2', spent); };
 
 async function api(ep, params) {
   if (!KEYS.length) throw new Error('NOKEY');
   let last = new Error('QUOTA');
-  for (const key of usable()) {
+  for (const key of usable(ep)) {
     let r;
     try { r = await fetch(`https://www.googleapis.com/youtube/v3/${ep}?` + new URLSearchParams({ ...params, key })); }
     catch { throw new Error('OFFLINE'); }
     const j = await r.json().catch(() => ({}));
     if (!j.error) { count(ep); return j; }
     const reason = j.error.errors?.[0]?.reason || '', msg = j.error.message || '';
-    if (/quota|dailyLimit/i.test(reason)) { markSpent(key); last = new Error('QUOTA'); continue; }      // used up today: try the next key
+    if (/quota|dailyLimit/i.test(reason)) { markSpent(key, ep, ep !== 'search'); last = new Error('QUOTA'); continue; }      // search limit (or the whole day) used up: try the next key
     if (/rateLimit/i.test(reason)) { last = new Error('QUOTA'); continue; }                            // short burst limit: just try the next key
-    if (/keyInvalid|referer|forbidden|accessNotConfigured/i.test(reason) || /api key/i.test(msg)) { markSpent(key); last = new Error('BADKEY'); continue; }
+    if (/keyInvalid|referer|forbidden|accessNotConfigured/i.test(reason) || /api key/i.test(msg)) { markSpent(key, ep, true); last = new Error('BADKEY'); continue; }
     throw new Error(msg || 'YouTube error');
   }
   throw last;
