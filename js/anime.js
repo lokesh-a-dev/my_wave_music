@@ -5,7 +5,7 @@
 import { $, $$, esc, ic, thumb, LS } from './util.js';
 import { S } from './state.js';
 import { toast, openMenu } from './ui.js';
-import { channelPlaylists, playlistTracks } from './api.js';
+import { channelPlaylists, playlistTracks, probePlaylist } from './api.js';
 import * as P from './player.js';
 
 const AL = 'https://graphql.anilist.co', MUSE = 'UCGbshtvS9t-8CW11W7TooQg';
@@ -55,15 +55,17 @@ const nextEp = id => { const p = AP[id]; if (!p) return 1; return (p.watched || 
 
 /* ---------- cards ---------- */
 const sub = m => [FORMAT[m.format] || '', yr(m), m.episodes ? m.episodes + ' ep' : ''].filter(Boolean).join(' · ');
-const card = m => `<a class="acard" href="#/anime/${m.id}"><div class="ap" style="background:${esc(m.coverImage?.color || '#2a2a38')}"><img src="${esc(m.coverImage?.large || '')}" loading="lazy" alt="">${m.averageScore ? `<span class="as">★ ${(m.averageScore / 10).toFixed(1)}</span>` : ''}${m.nextAiringEpisode ? `<span class="al">EP ${m.nextAiringEpisode.episode} next</span>` : ''}</div><b>${esc(nm(m))}</b><small>${esc(sub(m))}</small></a>`;
+const card = m => `<a class="acard" href="#/anime/${m.id}" data-t="${esc((m.title?.english || '') + '|' + (m.title?.romaji || ''))}"><div class="ap" style="background:${esc(m.coverImage?.color || '#2a2a38')}"><img src="${esc(m.coverImage?.large || '')}" loading="lazy" alt="">${m.averageScore ? `<span class="as">★ ${(m.averageScore / 10).toFixed(1)}</span>` : ''}${m.nextAiringEpisode ? `<span class="al">EP ${m.nextAiringEpisode.episode} next</span>` : ''}</div><b>${esc(nm(m))}</b><small>${esc(sub(m))}</small></a>`;
 const row = (title, list, more) => list?.length ? `<section class="asec"><div class="ash"><h2>${esc(title)}</h2>${more ? `<a href="${more}">See all</a>` : ''}</div><div class="car acar">${list.map(card).join('')}</div></section>` : '';
-const nav = c => `<div class="chips scrollx anav">${[['', 'Discover', 'compass'], ['schedule', 'Schedule', 'clock'], ['list', 'My list', 'heart']].map(([k, n]) => `<a class="chip ${k === c ? 'on' : ''}" href="#/anime${k ? '?c=' + k : ''}">${esc(n)}</a>`).join('')}${GENRES.slice(0, 8).map(g => `<a class="chip" href="#/anime?g=${encodeURIComponent(g)}">${esc(g)}</a>`).join('')}<a class="chip" href="#/anime?q=">All filters</a></div>`;
+const nav = c => `<div class="chips scrollx anav">${[['', 'Discover'], ['watch', 'Free to watch'], ['schedule', 'Schedule'], ['list', 'My list']].map(([k, n]) => `<a class="chip ${k === c ? 'on' : ''}" href="#/anime${k ? '?c=' + k : ''}">${esc(n)}</a>`).join('')}${GENRES.slice(0, 8).map(g => `<a class="chip" href="#/anime?g=${encodeURIComponent(g)}">${esc(g)}</a>`).join('')}<a class="chip" href="#/anime?q=">All filters</a></div>`;
 const skel = () => '<div class="askel"><i></i><i></i><i></i><i></i><i></i><i></i></div>';
 
 /* ---------- views ---------- */
 export async function view(el, tok, arg, params) {
   if (arg && /^\d+$/.test(arg)) return detail(el, tok, +arg, params);
   const c = params.get('c') || '';
+  if (params.has('w')) return watchPl(el, tok, params.get('w'));
+  if (c === 'watch') return watchHome(el, tok);
   if (c === 'schedule') return schedule(el, tok);
   if (c === 'list') return myList(el, params.get('s') || 'watching');
   if (params.has('q') || params.has('g') || params.has('y') || params.has('s') || params.has('f')) return browse(el, tok, params);
@@ -94,13 +96,15 @@ async function discover(el, tok) {
   const cont = Object.entries(AP).filter(([id, p]) => p.n && Date.now() - p.ts < 90 * 864e5).sort((a, b) => b[1].ts - a[1].ts).slice(0, 12);
   const contHtml = cont.length ? `<section class="asec"><div class="ash"><h2>Continue watching</h2></div><div class="car acar">${cont.map(([id, p]) => {
     const n = nextEp(+id), pct = n === p.ep && p.d ? Math.min(100, p.t / p.d * 100) : 0;
-    return `<a class="acard wide" href="#/anime/${id}?play=${n}"><div class="ap" style="background:#222"><img src="${esc(p.c || '')}" loading="lazy" alt=""><span class="al">EP ${n}</span><i class="pbar"><b style="width:${pct}%"></b></i></div><b>${esc(p.n)}</b><small>${esc(p.v === 'dub' ? 'English Dub' : 'English Sub')}</small></a>`;
+    return `<a class="acard wide" href="${p.pl ? '#/anime?w=' + p.pl : '#/anime/' + id + '?play=' + n}"><div class="ap" style="background:#222"><img src="${esc(p.c || '')}" loading="lazy" alt=""><span class="al">EP ${n}</span><i class="pbar"><b style="width:${pct}%"></b></i></div><b>${esc(p.n)}</b><small>${esc(p.v === 'dub' ? 'English Dub' : 'English Sub')}</small></a>`;
   }).join('')}</div></section>` : '';
   const heroHtml = hero ? `<a class="ahero" href="#/anime/${hero.id}" style="--c:${esc(hero.coverImage?.color || '#6d28d9')}"><img src="${esc(hero.bannerImage)}" alt=""><div class="ahb"><small>Trending now</small><h2>${esc(nm(hero))}</h2><p>${esc(sub(hero))}${hero.averageScore ? ' · ★ ' + (hero.averageScore / 10).toFixed(1) : ''}</p><span class="pill hot">${ic('play')}Watch</span></div></a>` : '';
-  el.innerHTML = `<div class="hello"><h1>Anime</h1><span class="hsub">English sub & dub</span></div>${nav('')}${heroHtml}${contHtml}
+  el.innerHTML = `<div class="hello"><h1>Anime</h1><span class="hsub">English sub & dub</span></div>${nav('')}<div id="freerow"></div>${heroHtml}${contHtml}
     ${row('Trending', L('trending'), '#/anime?q=&o=TRENDING_DESC')}${row(`${cap(q.s)} ${q.y} season`, L('season'), `#/anime?s=${q.s}&y=${q.y}`)}${row('Airing now', L('airing'), '#/anime?q=&t=RELEASING&o=SCORE_DESC')}${row('Top rated', L('top'), '#/anime?q=&o=SCORE_DESC')}${row(`Coming ${cap(q.ns)} ${q.ny}`, L('upcoming'), `#/anime?s=${q.ns}&y=${q.ny}`)}
     <section class="asec"><div class="ash"><h2>Browse by genre</h2></div><div class="tiles">${GENRES.map((g, i) => `<a class="tile" href="#/anime?g=${encodeURIComponent(g)}" style="background:linear-gradient(135deg,hsl(${(i * 47) % 360} 70% 45%),hsl(${(i * 47 + 50) % 360} 70% 30%))">${esc(g)}</a>`).join('')}</div></section>
     <p class="afoot">Free episodes are Muse Asia's official English Sub and Dub uploads on YouTube. Other shows link to the official services.</p>`;
+  badge(el);
+  series().then(all => { const f = $('#freerow'); if (!f || !tok()) return; f.innerHTML = `<section class="asec"><div class="ash"><h2>Watch free now</h2><a href="#/anime?c=watch">See all</a></div><div class="car acar">${all.slice(0, 24).map(scard).join('')}</div></section>`; }).catch(() => {});
 }
 
 async function browse(el, tok, params) {
@@ -130,7 +134,7 @@ async function browse(el, tok, params) {
     if (!tok()) return;
     const list = d.Page.media.filter(m => !m.isAdult), g = $('#agrid');
     if (page === 1) g.innerHTML = list.length ? '' : '<div class="empty">No anime found. Try different words or filters.</div>';
-    g.insertAdjacentHTML('beforeend', list.map(card).join(''));
+    g.insertAdjacentHTML('beforeend', list.map(card).join('')); badge(g);
     $('#amore').innerHTML = d.Page.pageInfo.hasNextPage ? '<button class="pill" id="amoreb">Show more</button>' : '';
     const b = $('#amoreb'); if (b) b.onclick = () => { page++; b.textContent = 'Loading…'; load(); };
   };
@@ -211,7 +215,7 @@ const titlesOf = m => [...new Set([m.title?.english, m.title?.romaji, ...(m.syno
 const OTHER_LANG = /indonesia|bahasa|thai|malay|vietnam|hindi|tamil|chinese|spanish|portugu|arabic|\bcn\b|korean/i;
 async function index() {
   const list = await channelPlaylists(MUSE);
-  return list.filter(([, t]) => !OTHER_LANG.test(t)).map(([id, title, n]) => ({ id, title, n, ver: /dub/i.test(title) ? 'dub' : 'sub', nt: flat(title) }));
+  return list.filter(([, t]) => !OTHER_LANG.test(t)).map(([id, title, n, art]) => ({ id, title, n, art, ver: /dub/i.test(title) ? 'dub' : 'sub', nt: flat(title) }));
 }
 /** Playlists that look like this season of this show, best first. */
 async function candidates(m, seasons) {
@@ -242,7 +246,7 @@ async function episodesOf(cand, m, seasons) {
   let pick = seq;
   if (cand.kind === 'root') {
     const runs = []; let cur = [];
-    for (const x of seq) { if (cur.length && x.n <= cur[cur.length - 1].n) { runs.push(cur); cur = []; } cur.push(x); }
+    for (const x of seq) { if (cur.length && x.n === cur[cur.length - 1].n) continue; if (cur.length && x.n < cur[cur.length - 1].n) { runs.push(cur); cur = []; } cur.push(x); }
     if (cur.length) runs.push(cur);
     if (runs.length > 1) pick = runs[cand.pos - 1] || [];
     else {
@@ -253,6 +257,94 @@ async function episodesOf(cand, m, seasons) {
   if (m.episodes) pick = pick.filter(x => x.n <= m.episodes);   // a show's playlist can also hold the next season's numbered episodes
   const map = new Map(); for (const x of pick) if (!map.has(x.n)) map.set(x.n, x);
   return [...map.values()].sort((a, b) => a.n - b.n);
+}
+
+/* ---------- what actually plays in your country ---------- */
+const AV = LS.get('aav', {});   // playlist id -> [checked at, plays here]
+const known = id => { const e = AV[id]; return e && Date.now() - e[0] < 7 * 864e5 ? e[1] : undefined; };
+let avT = 0; const avSave = () => { clearTimeout(avT); avT = setTimeout(() => { try { LS.set('aav', AV); } catch { /* storage full */ } }, 500); };
+let scanning = null;
+/** Check each series' first videos against your country (about 2 quota units each, remembered for a week). */
+function scan(ids, onStep) {
+  const todo = ids.filter(id => known(id) === undefined); if (!todo.length) return Promise.resolve();
+  if (scanning) return scanning;
+  let i = 0, done = 0, stop = false;
+  const worker = async () => {
+    while (!stop && i < todo.length) {
+      const id = todo[i++];
+      try { AV[id] = [Date.now(), await probePlaylist(id)]; } catch (e) { if (/QUOTA|BADKEY|NOKEY|OFFLINE/.test(e.message)) stop = true; continue; }
+      done++; avSave(); onStep?.(done, todo.length);
+    }
+  };
+  scanning = Promise.all(Array.from({ length: 5 }, worker)).finally(() => { scanning = null; avSave(); });
+  return scanning;
+}
+
+/* ---------- "free to watch": straight from the playable library, no catalogue pages ---------- */
+const tidy = s => String(s).replace(/\[[^\]]*\]|【[^】]*】/g, ' ').replace(/\((?:TV Series|English (?:Sub|Dub))\)/ig, ' ').replace(/\s+/g, ' ').trim();
+/** Mark cards of shows (and that exact season) that have free English episodes. */
+async function badge(root) {
+  let idx; try { idx = await index(); } catch { return; }
+  for (const c of $$('.acard[data-t]', root)) {
+    if (c.querySelector('.af')) continue;
+    const names = c.dataset.t.split('|').filter(Boolean).map(flat); if (!names.length) continue;
+    const hit = idx.some(p => known(p.id) !== false && names.some(n => { const a = seasonNo(n) || 1, b = seasonNo(p.nt) || 1; return a === b && sim(baseOf(p.nt), baseOf(n)) >= 0.86; }));
+    if (hit) c.querySelector('.ap')?.insertAdjacentHTML('beforeend', '<span class="af">FREE</span>');
+  }
+}
+/** Series from the playlist index: sub + dub of one show are one card. */
+async function series() {
+  const idx = await index(), map = new Map();
+  for (const p of idx) {
+    if (known(p.id) === false) continue;   // not available in your country
+    if (p.n < 2 || /trailer|\bPV\b|recap|compilation|clips?|highlights/i.test(p.title) || /^(?:\[\d{4}[^\]]*\])?\s*(?:ost|op|ed)\b/i.test(p.title)) continue;
+    const key = flat(p.title); if (!key) continue;
+    const e = map.get(key) || { key, name: tidy(p.title), art: p.art, sub: null, dub: null, n: 0 };
+    e[p.ver] = p; e.n = Math.max(e.n, p.n); if (!e.art) e.art = p.art; map.set(key, e);
+  }
+  return [...map.values()];
+}
+const scard = e => `<a class="acard wide fr" href="#/anime?w=${(e.sub || e.dub).id}"><div class="ap"><img src="${esc(e.art)}" loading="lazy" alt=""><span class="af">${e.sub && e.dub ? 'SUB · DUB' : e.dub ? 'DUB' : 'SUB'}</span><span class="al">${e.n} videos</span></div><b>${esc(e.name)}</b></a>`;
+async function watchHome(el, tok) {
+  el.innerHTML = `<div class="hello"><h1>Free to watch</h1><span class="hsub">English sub & dub · Muse Asia</span></div>${nav('watch')}<div class="afil"><input id="wq" type="search" placeholder="Search free anime" enterkeyhint="search"></div><div class="chips scrollx" id="wver"><button class="chip on" data-v="">All</button><button class="chip" data-v="sub">English Sub</button><button class="chip" data-v="dub">English Dub</button></div>${skel()}`;
+  let all; try { all = await series(); } catch (e) { if (tok()) el.innerHTML = `<div class="hello"><h1>Free to watch</h1></div>${nav('watch')}<div class="empty">${/QUOTA|BADKEY/.test(e.message) ? 'The episode list is paused for today (YouTube limit). Try again tomorrow.' : esc(aerr(e))}</div>`; return; }
+  if (!tok()) return;
+  let ver = '', q = '';
+  const draw = () => {
+    const ql = flat(q), list = all.filter(e => (!ver || e[ver]) && (!ql || e.key.includes(ql)));
+    $('#wgrid').innerHTML = list.length ? list.map(scard).join('') : '<div class="empty">Nothing found. Muse Asia only has some shows.</div>';
+  };
+  el.querySelector('.askel').outerHTML = '<div class="aprog" id="wprog"></div><div class="agrid wgrid" id="wgrid"></div>';
+  draw();
+  const ids = all.flatMap(e => [e.sub?.id, e.dub?.id].filter(Boolean)), left = () => ids.filter(id => known(id) === undefined).length;
+  if (left()) {
+    const msg = (d, n) => { const w = $('#wprog'); if (w) w.textContent = `Checking which shows play in your country… ${n - (n - d)}/${n}`; };
+    scan(ids, msg).then(async () => { const w = $('#wprog'); if (!w || !tok()) return; w.textContent = ''; all = await series(); draw(); });
+  }
+  $('#wq').oninput = e => { q = e.target.value; draw(); };
+  $('#wver').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; ver = b.dataset.v; $$('#wver .chip').forEach(x => x.classList.toggle('on', x === b)); draw(); };
+}
+async function watchPl(el, tok, id) {
+  el.innerHTML = `<div class="hello"><h1>Loading…</h1></div>${nav('watch')}${skel()}`;
+  let all, tr; try { all = await series(); tr = await playlistTracks(id, true, 8); } catch (e) { if (tok()) el.innerHTML = `<div class="hello"><h1>Free to watch</h1></div>${nav('watch')}<div class="empty">${/QUOTA|BADKEY/.test(e.message) ? 'The episode list is paused for today (YouTube limit). Try again tomorrow.' : esc(aerr(e))}</div>`; return; }
+  if (!tok()) return;
+  const ser = all.find(e => e.sub?.id === id || e.dub?.id === id), me = ser?.sub?.id === id ? 'sub' : 'dub';
+  const name = ser?.name || 'Anime', art = ser?.art || '';
+  // numbered videos in playlist order; the numbers starting over means a new season
+  const seq = tr.map(t => ({ t, e: parseEp(t.title) })).filter(x => x.e).map(x => ({ n: x.e.n, end: x.e.end, t: x.t }));
+  const runs = []; let curRun = [];
+  for (const x of seq) { if (curRun.length && x.n === curRun[curRun.length - 1].n) continue; if (curRun.length && x.n < curRun[curRun.length - 1].n) { runs.push(curRun); curRun = []; } curRun.push(x); }
+  if (curRun.length) runs.push(curRun);
+  if (!runs.length) { el.innerHTML = `<div class="hello"><h1>${esc(name)}</h1></div>${nav('watch')}<div class="empty">No playable episodes in this list.<br><a class="pill" href="#/anime?c=watch">Back to free anime</a></div>`; return; }
+  const key = 'pl_' + id.slice(-12);
+  cur = { m: { id: key, title: { english: name }, episodes: 0, coverImage: { large: art }, streamingEpisodes: [] }, seasons: [], ver: me, cands: [], cand: { ver: me, id }, list: runs[0], range: 0, runs };
+  const sw = ser && ser.sub && ser.dub ? `<div class="avers"><a class="chip ${me === 'sub' ? 'on' : ''}" href="#/anime?w=${ser.sub.id}">English Sub</a><a class="chip ${me === 'dub' ? 'on' : ''}" href="#/anime?w=${ser.dub.id}">English Dub</a></div>` : `<div class="avers"><span class="chip on">${me === 'dub' ? 'English Dub' : 'English Sub'}</span></div>`;
+  el.innerHTML = `<div class="hello"><h1>${esc(name)}</h1></div>${nav('watch')}
+    <section class="asec"><div class="ash"><h2>Episodes</h2>${sw}</div>
+    ${runs.length > 1 ? `<div class="chips scrollx" id="wseas">${runs.map((r, i) => `<button class="chip ${i === 0 ? 'on' : ''}" data-ws="${i}">Season ${i + 1}</button>`).join('')}</div>` : ''}
+    <div id="aranges" class="chips scrollx"></div><div id="aeps" class="aeps"></div></section>`;
+  drawEps();
+  const ws = $('#wseas'); if (ws) ws.onclick = e => { const b = e.target.closest('[data-ws]'); if (!b) return; $$('#wseas .chip').forEach(x => x.classList.toggle('on', x === b)); cur.list = runs[+b.dataset.ws]; cur.range = 0; cur.m.id = key + '_' + b.dataset.ws; drawEps(); };
 }
 
 /* ---------- details + watch ---------- */
@@ -302,7 +394,7 @@ async function detail(el, tok, id, params) {
 function noSource(note = '') {
   const m = cur.m, n = m.episodes || (m.nextAiringEpisode ? m.nextAiringEpisode.episode - 1 : 0);
   $('#aeps').innerHTML = `<div class="anone">${ic('tv')}<b>No free English episodes found for this season</b><span>${esc(note || 'Muse Asia has not published this one. Use the official services below' + (m.trailer ? ' or watch the trailer.' : '.'))}</span>${n ? `<div class="aepsg off">${Array.from({ length: Math.min(n, 60) }, (_, i) => `<span>${i + 1}</span>`).join('')}</div>` : ''}</div>`;
-  $('#avers').innerHTML = ''; $('#asrc').innerHTML = ''; $('#aranges').innerHTML = '';
+  $('#avers').innerHTML = ''; $('#asrc').innerHTML = `<a class="pill hot" href="#/anime?c=watch">Browse anime you can watch free</a>`; $('#aranges').innerHTML = '';
   $('#aplay').disabled = true; $('#aplayl').textContent = 'No free episodes';
   if (m.trailer?.site === 'youtube') { $('#aplay').disabled = false; $('#aplayl').textContent = 'Watch trailer'; $('#aplay').onclick = () => $('#atrailer')?.click(); }
 }
@@ -357,11 +449,11 @@ function drawEps() {
 function playEp(n) {
   const { m, list, cand } = cur, i = findEp(list, n); if (i < 0) return;
   const lang = cand.ver === 'dub' ? 'English Dub' : 'English Sub', cover = m.coverImage?.large || '';
-  const q = list.map(x => ({ ...x.t, title: `${nm(m)} · Episode ${x.n}${x.end ? '–' + x.end : ''}`, artist: `${lang} · Muse Asia`, anime: { id: m.id, ep: x.n, end: x.end || 0, name: nm(m), cover, ver: cand.ver } }));
+  const q = list.map(x => ({ ...x.t, title: `${nm(m)} · Episode ${x.n}${x.end ? '–' + x.end : ''}`, artist: `${lang} · Muse Asia`, anime: { id: m.id, pl: typeof m.id === 'string' ? cand.id : '', ep: x.n, end: x.end || 0, name: nm(m), cover, ver: cand.ver } }));
   P.playFrom(q, i);
   const pr = AP[m.id]; n = list[i].n; const at = pr && pr.ep === n && pr.d && pr.t > 20 && pr.t < pr.d * 0.92 ? pr.t : 0;
   if (at) for (const ms of [2500, 5000]) setTimeout(() => { if (S.cur?.anime?.id === m.id && S.cur.anime.ep === n && P.curTime() < 6) P.seekBy(at - P.curTime()); }, ms);
-  if (!MYL[m.id] || MYL[m.id].s === 'plan') setState(m, 'watching');
+  if (typeof m.id === 'number' && (!MYL[m.id] || MYL[m.id].s === 'plan')) setState(m, 'watching');
   P.openNP();
 }
 
@@ -380,7 +472,7 @@ document.addEventListener('yterr', e => { const id = e.detail?.id; if (!id) retu
 setInterval(() => {
   const t = S.cur, a = t?.anime; if (!a || !P.isPlaying()) return;
   const c = P.curTime() || 0, d = t.dur || 0, p = AP[a.id] ||= { watched: [] };
-  Object.assign(p, { ep: a.ep, t: c, d, ts: Date.now(), n: a.name, c: a.cover, v: a.ver });
+  Object.assign(p, { ep: a.ep, t: c, d, ts: Date.now(), n: a.name, c: a.cover, v: a.ver, pl: a.pl || '' });
   if (d && c / d > 0.85 && !p.watched.includes(a.ep)) { p.watched.push(a.ep); for (let k = a.ep + 1; k <= (a.end || 0); k++) p.watched.push(k); if (a.end) p.ep = a.end; const l = MYL[a.id]; if (l && l.e && p.watched.length >= l.e) { l.s = 'completed'; saveL(); } }
   saveP();
 }, 6000);

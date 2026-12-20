@@ -92,11 +92,13 @@ const mk = (id, sn, d = {}, video) => {
   return t;
 };
 
+/** YouTube lists the countries a video may (allowed) or may not (blocked) be watched in. */
+const blockedHere = r => !!r && ((r.allowed && !r.allowed.includes(REGION)) || (r.blocked && r.blocked.includes(REGION)));
 async function details(ids) {
   const out = {};
   for (let i = 0; i < ids.length; i += 50) {
-    const j = await api('videos', { part: 'contentDetails,status,statistics', id: ids.slice(i, i + 50).join(','), fields: 'items(id,contentDetails(duration,contentRating/ytRating),status(embeddable,privacyStatus),statistics/viewCount)' });
-    for (const v of j.items || []) out[v.id] = { dur: parseDur(v.contentDetails?.duration), views: +(v.statistics?.viewCount || 0), ok: v.status?.embeddable !== false && v.status?.privacyStatus !== 'private' && v.contentDetails?.contentRating?.ytRating !== 'ytAgeRestricted' };
+    const j = await api('videos', { part: 'contentDetails,status,statistics', id: ids.slice(i, i + 50).join(','), fields: 'items(id,contentDetails(duration,regionRestriction,contentRating/ytRating),status(embeddable,privacyStatus),statistics/viewCount)' });
+    for (const v of j.items || []) out[v.id] = { dur: parseDur(v.contentDetails?.duration), views: +(v.statistics?.viewCount || 0), ok: v.status?.embeddable !== false && v.status?.privacyStatus !== 'private' && v.contentDetails?.contentRating?.ytRating !== 'ytAgeRestricted' && !blockedHere(v.contentDetails?.regionRestriction) };
   }
   return out;
 }
@@ -146,7 +148,7 @@ export async function searchPlaylists(q, { rel = '', safe = false, region = REGI
 
 /** Up to 200 songs of a YouTube playlist. */
 export async function playlistTracks(id, video = false, pages = 4) {
-  return cached(`pl|${id}|${video}|${pages}`, async () => {
+  return cached(`pl2|${REGION}|${id}|${video}|${pages}`, async () => {
   const ids = [], sn = {}; let tok = '';
   for (let n = 0; n < pages; n++) {
     const j = await api('playlistItems', { part: 'snippet,contentDetails', playlistId: id, maxResults: 50, ...(tok && { pageToken: tok }) });
@@ -207,13 +209,20 @@ export function suggest(q) {
 
 /** Every playlist of a channel as [id, title, itemCount] (1 unit per 50, kept 3 days). Used to find a series' episodes. */
 export async function channelPlaylists(chId) {
-  return cached(`cpl|${chId}`, async () => {
+  return cached(`cpl2|${chId}`, async () => {
     const out = []; let tok = '';
     for (let n = 0; n < 20; n++) {
-      const j = await api('playlists', { part: 'snippet,contentDetails', channelId: chId, maxResults: 50, fields: 'nextPageToken,items(id,snippet/title,contentDetails/itemCount)', ...(tok && { pageToken: tok }) });
-      for (const p of j.items || []) if (p.contentDetails?.itemCount > 0) out.push([p.id, dec(p.snippet.title), p.contentDetails.itemCount]);
+      const j = await api('playlists', { part: 'snippet,contentDetails', channelId: chId, maxResults: 50, fields: 'nextPageToken,items(id,snippet(title,thumbnails/medium/url),contentDetails/itemCount)', ...(tok && { pageToken: tok }) });
+      for (const p of j.items || []) if (p.contentDetails?.itemCount > 0) out.push([p.id, dec(p.snippet.title), p.contentDetails.itemCount, p.snippet.thumbnails?.medium?.url || '']);
       tok = j.nextPageToken; if (!tok) break;
     }
     return out;
   }, { days: 3 });
+}
+
+/** Does the start of this playlist play in your country? (2 quota units; not cached here, the caller keeps the answer.) */
+export async function probePlaylist(id) {
+  const j = await api('playlistItems', { part: 'contentDetails', playlistId: id, maxResults: 3, fields: 'items/contentDetails/videoId' });
+  const ids = (j.items || []).map(i => i.contentDetails?.videoId).filter(Boolean); if (!ids.length) return false;
+  const d = await details(ids); return ids.some(v => d[v]?.ok);
 }

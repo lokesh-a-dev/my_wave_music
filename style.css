@@ -1359,3 +1359,12 @@ body[data-mode=anime]{--acc:#ec4899}
  body:not(.vmode) #np.lyr-on #npPanel{max-height:none;flex:1;min-height:0}
  body:not(.vmode) #np.lyr-on .np-l .play{width:54px;height:54px}
 }
+
+.acard .af{position:absolute;right:8px;top:8px;padding:3px 8px;border-radius:20px;font-size:10.5px;font-weight:800;letter-spacing:.04em;color:#052e16;background:#4ade80}
+.acard.fr .ap{aspect-ratio:16/9}.acard.wide.fr{flex-basis:230px}
+.wgrid{grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
+.wgrid .acard.wide{flex:none}
+.asrcbar .pill{font-size:13px}
+@media(max-width:860px){.wgrid{grid-template-columns:repeat(2,1fr)}.acard.wide.fr{flex-basis:200px}}
+
+.aprog{font-size:12.5px;color:var(--mute);min-height:0;margin:2px 0 8px}.aprog:empty{display:none}
