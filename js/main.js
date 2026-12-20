@@ -2,7 +2,7 @@
 import { $, $$, hydrate, setIc, esc, debounce, ic, grad, buzz } from './util.js';
 import { S, persist, songsOnly, videosOnly } from './state.js';
 import { toast, openMenu, closeMenu, modal, closeModal, askText, confirmBox } from './ui.js';
-import { suggest, errMsg } from './api.js';
+import { suggest, errMsg, usage } from './api.js';
 import { markCurrent, refreshLikes } from './render.js';
 import * as P from './player.js';
 import * as Lib from './library.js';
@@ -10,6 +10,8 @@ import { Views } from './views.js';
 import { reveal, pageIn, press, flyTo, motionOn, applyColour, animate } from './fx.js';
 import Sync from './sync.js';
 import { LANGS, mix } from './lang.js';
+import * as TV from './tv.js';
+Views.tv = TV.view;
 
 if (motionOn) document.body.classList.add('mo');
 
@@ -30,7 +32,7 @@ const VIDEO_ROUTES = ['videos', 'likedv', 'later'];
 function setMode(m) {
   if (S.mode === m && document.body.dataset.mode === m) return;
   S.mode = m; document.body.dataset.mode = m;
-  $('#gq').placeholder = m === 'videos' ? 'Search videos on YouTube' : 'Search songs, artists, albums';
+  $('#gq').placeholder = m === 'tv' ? 'Find a TV channel' : m === 'videos' ? 'Search videos on YouTube' : 'Search songs, artists, albums';
   moveInd($('#modesw'), $(`#modesw a[data-m="${m}"]`));
 }
 /** Slide a pill indicator under the active segment. */
@@ -57,7 +59,9 @@ function route(refresh) {
   const parts = pathRaw.split('/'), name = Views[parts[0]] ? parts[0] : 'home', arg = decodeURIComponent(parts.slice(1).join('/') || ''), params = new URLSearchParams(qs || '');
   const tok = ++routeTok, el = $('#view'), top = el.scrollTop;
   closeMenu(); closeModal(); S.LISTS = {};
-  if (VIDEO_ROUTES.includes(name) || (name === 'search' && params.get('f') === 'videos') || (name === 'history' && params.get('k') === 'videos') || (name === 'ytpl' && params.get('v') === '1')) setMode('videos');
+  TV.beforeRoute();   // live TV keeps playing in the mini player while the page changes
+  if (name === 'tv') setMode('tv');
+  else if (VIDEO_ROUTES.includes(name) || (name === 'search' && params.get('f') === 'videos') || (name === 'history' && params.get('k') === 'videos') || (name === 'ytpl' && params.get('v') === '1')) setMode('videos');
   else if (['home', 'liked', 'playlist'].includes(name) || (name === 'search' && params.get('f') && params.get('f') !== 'videos') || name === 'history') setMode('songs');
   const group = { liked: 'library', likedv: 'library', later: 'library', playlist: 'library', history: 'library', ytpl: 'library' }[name] || name;
   $$('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === group));
@@ -72,6 +76,7 @@ function route(refresh) {
 }
 addEventListener('hashchange', () => route());
 Object.assign(S.hooks, {
+  pauseYT: P.pauseForTV, tvStopped: P.resync, ytPlaying: () => TV.active() && TV.stop(),
   refresh: () => route(true), side: renderSide, marked: markCurrent, toastErr: e => toast(errMsg(e)), importFile: f => Lib.importData(f),
   reveal, segInd, closeNP: P.closeNP, menu: openMenu, errText: e => errMsg(e),
 });
@@ -101,7 +106,8 @@ function optionsMenu(btn) {
     { icon: 'note', label: 'Music languages & artists…', fn: langsDialog },
     { icon: 'info', label: 'Play with the screen off…', fn: bgHelp },
     ...(installEvt ? [{ icon: 'plus', label: 'Install Wave as an app', fn: () => { installEvt.prompt(); installEvt = null; } }] : []),
-    { icon: 'tune', label: 'Keyboard shortcuts', fn: shortcuts },
+    { icon: 'tune', label: 'Keyboard shortcuts', fn: shortcuts }, '-',
+    { icon: 'info', label: `YouTube searches today: ${usage().searches} of ~${usage().max}`, fn: () => toast('Home and the feed reuse saved results for days, so most of your daily searches stay free for you. It resets at midnight Pacific time.') },
   ], { title: 'Options', sub: 'Wave' });
 }
 /** Pick the languages and favourite artists that recommendations follow. */
@@ -197,6 +203,8 @@ document.addEventListener('click', e => {
   if (qa) { const l = S.LISTS[qa.dataset.queueall]; if (l?.length) { flyTo($('#pll img') ? $('#pll .row,#pll .vcard') : null); P.queueAddAll(l); } return; }
   const aa = e.target.closest('[data-addall]');
   if (aa) { const l = S.LISTS[aa.dataset.addall]; if (l?.length) Lib.pickPlaylist(null, l); return; }
+  const as = e.target.closest('[data-addsongs]');
+  if (as) { Lib.addSongsDialog(as.dataset.addsongs); return; }
   const sv = e.target.closest('[data-savepl]');
   if (sv) { let n = sv.dataset.savepl; for (let i = 2; S.playlists[n]; i++) n = sv.dataset.savepl + ' ' + i; S.playlists[n] = S.LISTS.__save.map(t => ({ ...t })); persist(); renderSide(); toast('Saved to your library'); return; }
   if (e.target.closest('[data-clearq]')) { e.preventDefault(); P.clearQueue(); return; }
@@ -249,6 +257,7 @@ document.addEventListener('keydown', e => {
   if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== 'range') return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (TV.key(e, k)) return;   // while live TV plays: ↑/↓ change channel, Space, F, M, X
   if (k === ' ') { e.preventDefault(); P.toggle(); }
   else if (k === 'ArrowRight') { e.preventDefault(); e.shiftKey ? P.next(false) : P.seekBy(10); }
   else if (k === 'ArrowLeft') { e.preventDefault(); e.shiftKey ? P.prev() : P.seekBy(-10); }
@@ -268,7 +277,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'v') P.toggleVideoView();
   else if (k === 'f') P.isNPOpen() ? P.closeNP() : P.openNP();
   else if (k === 'q') location.hash = '#/queue';
-  else if (k === 'g') location.hash = S.mode === 'videos' ? '#/home' : '#/videos';
+  else if (k === 'g') location.hash = { songs: '#/videos', videos: '#/tv', tv: '#/home' }[S.mode] || '#/home';
   else if (k === '/') { e.preventDefault(); $('#gq').focus(); }
   else if (k === '?') shortcuts();
 });
@@ -278,12 +287,14 @@ let sel = -1;
 const hideSugg = () => { $('#sugg').classList.remove('show'); sel = -1; };
 function doSearch(q) {
   q = q.trim(); if (!q) return; hideSugg(); $('#gq').blur();
+  if (S.mode === 'tv') { location.hash = '#/tv?q=' + encodeURIComponent(q); return; }   // TV mode: find a channel, no YouTube search
   const cur = new URLSearchParams(location.hash.split('?')[1] || '').get('f');
   const f = location.hash.startsWith('#/search/') && cur ? cur : (S.mode === 'videos' ? 'videos' : '');
   location.hash = '#/search/' + encodeURIComponent(q) + (f ? '?f=' + f : '');
 }
 const showSugg = debounce(async () => {
   const q = $('#gq').value.trim(); let items, recent = false;
+  if (S.mode === 'tv') return hideSugg();
   if (!q) { items = S.recent.slice(0, 6); recent = true; }
   else { const s = await suggest(q); items = s.length ? s : S.recent.filter(r => r.toLowerCase().includes(q.toLowerCase())).slice(0, 6); }
   if (document.activeElement !== $('#gq') || !items.length) return hideSugg();

@@ -18,14 +18,15 @@
 <script src="vendor/sortable.min.js" defer></script>
 <script src="vendor/color-thief.js" defer></script>
 </head>
-<body data-mode="songs">
+<body data-mode="songs" class="idle">
 <div id="app">
   <aside id="side">
     <a class="logo" href="#/home"><svg viewBox="0 0 24 24"><path d="M3 12h2v0M6 8v8M10 4v16M14 7v10M18 9v6M21 11v2" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg><b>Wave</b></a>
-    <nav id="modesw" class="modesw" aria-label="Songs or videos">
+    <nav id="modesw" class="modesw" aria-label="Songs, videos or TV">
       <i class="seg-ind"></i>
       <a href="#/home" data-m="songs" data-nav="home"><i data-ic="headph"></i>Songs</a>
       <a href="#/videos" data-m="videos" data-nav="videos"><i data-ic="video"></i>Videos</a>
+      <a href="#/tv" data-m="tv" data-nav="tv"><i data-ic="tv"></i>TV</a>
     </nav>
     <nav class="snav">
       <a href="#/search" data-nav="search"><i data-ic="search"></i>Search</a>
@@ -87,6 +88,7 @@
   <nav id="tabs">
     <a href="#/home" data-nav="home"><i data-ic="headph"></i><span>Songs</span></a>
     <a href="#/videos" data-nav="videos"><i data-ic="video"></i><span>Videos</span></a>
+    <a href="#/tv" data-nav="tv"><i data-ic="tv"></i><span>TV</span></a>
     <a href="#/search" data-nav="search"><i data-ic="search"></i><span>Search</span></a>
     <a href="#/library" data-nav="library"><i data-ic="library"></i><span>Library</span></a>
   </nav>

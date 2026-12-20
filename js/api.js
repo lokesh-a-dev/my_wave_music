@@ -5,9 +5,13 @@ import { CFG, REGION } from './state.js';
 /* Cache: kept in memory and mirrored to localStorage. Searches live 24 h, charts 3 h.
    The same request made twice at once shares one network call, and if YouTube fails (offline / quota used up)
    an older copy is shown instead of an error. */
-const KEY = 'ycache3', MAX = 90;
+/* Quota plan for one person using the app all day. YouTube gives each key ~100 searches a day
+   (search = 100 units of 10,000); everything else here costs 1 unit. So:
+   - results are kept for days (searches 3 days, Home / feed / playlists 7 days, charts 6 h),
+   - "background" searches (Home rows, endless feed, autoplay) stop once 35% of today's searches
+     are used, so the rest is kept for the searches you type yourself. */
+const KEY = 'ycache4', MAX = 260;
 const mem = LS.get(KEY, {});
-const ttlOf = k => (k.startsWith('t|') ? 3 : 24) * 3600e3;
 const inflight = new Map();
 let saveT = 0;
 const save = () => { clearTimeout(saveT); saveT = setTimeout(() => {
@@ -15,15 +19,26 @@ const save = () => { clearTimeout(saveT); saveT = setTimeout(() => {
   if (ks.length > MAX) ks.sort((a, b) => mem[a].t - mem[b].t).slice(0, ks.length - MAX).forEach(x => delete mem[x]);
   LS.set(KEY, mem);
 }, 300); };
-async function cached(k, fn) {
+/** days: how long a result stays fresh. bg: a background search that is skipped (old copy used instead)
+    once today's background budget is spent. */
+async function cached(k, fn, { days = 3, bg = false } = {}) {
   const e = mem[k];
-  if (e && Date.now() - e.t < ttlOf(k)) return e.v;
+  if (e && Date.now() - e.t < days * 864e5) return e.v;
   if (inflight.has(k)) return inflight.get(k);
+  if (bg && !canBackground()) { if (e) return e.v; throw new Error('SAVING'); }
   const job = fn().then(v => { mem[k] = { t: Date.now(), v }; save(); return v; })
-    .catch(err => { if (e && /QUOTA|OFFLINE/.test(err.message)) return e.v; throw err; })
+    .catch(err => { if (e && /QUOTA|OFFLINE|BADKEY/.test(err.message)) return e.v; throw err; })
     .finally(() => inflight.delete(k));
   inflight.set(k, job); return job;
 }
+
+/* today's usage (Pacific day, like YouTube's own counter) */
+let use = LS.get('ytuse', {});
+const today = () => { const d = ptDay(); if (use.d !== d) use = { d, s: 0, u: 0 }; return use; };
+const count = ep => { const x = today(); x.u += ep === 'search' ? 100 : 1; if (ep === 'search') x.s++; LS.set('ytuse', x); };
+/** { searches, units, max } for today. */
+export const usage = () => { const x = today(); return { searches: x.s, units: x.u, max: 100 * Math.max(1, KEYS.length) }; };
+export const canBackground = () => { const u = usage(); return u.searches < u.max * 0.35; };
 
 /* Several API keys: use the first one that isn't used up today. A key that runs out of quota
    (or is rejected) is skipped until YouTube's daily reset at midnight Pacific time. */
@@ -41,7 +56,7 @@ async function api(ep, params) {
     try { r = await fetch(`https://www.googleapis.com/youtube/v3/${ep}?` + new URLSearchParams({ ...params, key })); }
     catch { throw new Error('OFFLINE'); }
     const j = await r.json().catch(() => ({}));
-    if (!j.error) return j;
+    if (!j.error) { count(ep); return j; }
     const reason = j.error.errors?.[0]?.reason || '', msg = j.error.message || '';
     if (/quota|dailyLimit/i.test(reason)) { markSpent(key); last = new Error('QUOTA'); continue; }      // used up today: try the next key
     if (/rateLimit/i.test(reason)) { last = new Error('QUOTA'); continue; }                            // short burst limit: just try the next key
@@ -55,6 +70,7 @@ export const errMsg = e => ({
   QUOTA: 'Today’s free YouTube quota is used up on all your API keys (it resets daily, midnight Pacific time). Songs you already searched still work.',
   BADKEY: 'The YouTube API key was rejected. Check config.js.',
   OFFLINE: 'You look offline. Check your connection.',
+  SAVING: 'Saving today’s YouTube searches for you: more suggestions come back tomorrow. Search still works.',
 }[e.message] || e.message);
 
 const parseDur = iso => { const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(iso || ''); return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0; };
@@ -87,7 +103,7 @@ async function details(ids) {
 
 /** Search YouTube. kind 'songs' = music category, song-length only; kind 'videos' = any video.
  *  Only embeddable results are returned, so everything plays inside the app. */
-export async function searchTracks(q, { token = '', songs = true, rel = '', region = REGION, order = '', recent = 0, safe = false } = {}) {
+export async function searchTracks(q, { token = '', songs = true, rel = '', region = REGION, order = '', recent = 0, safe = false, bg = false, days = bg ? 7 : 3 } = {}) {
   return cached(`s|${q.toLowerCase().trim()}|${songs}|${token}|${region}|${rel}|${order}|${recent}|${safe}`, async () => {
   const p = { part: 'snippet', type: 'video', maxResults: 30, q, videoEmbeddable: 'true', videoSyndicated: 'true', regionCode: region,
     fields: 'nextPageToken,items(id/videoId,snippet(title,channelTitle,publishedAt))' };
@@ -103,7 +119,7 @@ export async function searchTracks(q, { token = '', songs = true, rel = '', regi
   if (songs) tracks = tracks.filter(t => !t.dur || (t.dur >= 40 && t.dur <= 720));
   else tracks = tracks.filter(t => !t.dur || t.dur >= 61);   // skip Shorts
   return { tracks, next: j.nextPageToken || '' };
-  });
+  }, { days, bg });
 }
 
 /** Most-popular chart for a category (1 quota unit). Category 10 = music → songs; others → videos. */
@@ -117,15 +133,15 @@ export async function trending(cat = '10', video = cat !== '10') {
     .map(v => mk(v.id, v.snippet, { dur: parseDur(v.contentDetails?.duration), views: +(v.statistics?.viewCount || 0) }, video))
     .filter(t => !video || !t.dur || t.dur >= 61);
   return tracks;
-  });
+  }, { days: 0.25 });
 }
 
-export async function searchPlaylists(q, { rel = '', safe = false, region = REGION } = {}) {
+export async function searchPlaylists(q, { rel = '', safe = false, region = REGION, bg = false } = {}) {
   return cached(`p|${q.toLowerCase().trim()}|${rel}|${safe}|${region}`, async () => {
   const j = await api('search', { part: 'snippet', type: 'playlist', maxResults: 25, q, regionCode: region, ...(rel && { relevanceLanguage: rel }), ...(safe && { safeSearch: 'strict' }) });
   const res = (j.items || []).map(i => ({ id: i.id.playlistId, title: dec(i.snippet.title), by: cleanArtist(i.snippet.channelTitle), art: i.snippet.thumbnails?.medium?.url || '' }));
   return res;
-  });
+  }, { days: 7, bg });
 }
 
 /** Up to 200 songs of a YouTube playlist. */
@@ -140,7 +156,7 @@ export async function playlistTracks(id, video = false, pages = 4) {
   const d = await details(ids);
   const tracks = ids.filter(v => d[v]?.ok && sn[v].title !== 'Private video' && sn[v].title !== 'Deleted video').map(v => mk(v, sn[v], d[v], video));
   return tracks;
-  });
+  }, { days: 7 });
 }
 
 /** Free YouTube search suggestions (JSONP, costs no quota). */

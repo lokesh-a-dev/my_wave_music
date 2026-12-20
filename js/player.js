@@ -35,7 +35,7 @@ window.onYouTubeIframeAPIReady = () => {
       onReady: () => { ytReady = true; window.__yt = yt; yt.setVolume(vol); if (muted) yt.mute(); setTimeout(fitVideo, 300); if (pendingLoad) { pendingLoad(); pendingLoad = null; } },
       onStateChange: e => {
         const st = e.data, P = YT.PlayerState;
-        if (st === P.PLAYING) { ytFails = 0; sysPaused = false; }
+        if (st === P.PLAYING) { ytFails = 0; sysPaused = false; S.hooks.ytPlaying?.(); }   // a song started → live TV stops
         playing = st === P.PLAYING; document.body.classList.toggle('playing', playing);
         $$('.js-play').forEach(b => { setIc(b, playing ? 'pause' : 'play'); b.classList.toggle('loading', st === P.BUFFERING); });
         if (st === P.PLAYING && S.cur && !S.cur.dur) S.cur.dur = Math.round(yt.getDuration());
@@ -88,6 +88,10 @@ export function play(i) {
   if (npOpen) renderNPPanel();
   const nx = S.queue[i + 1]; if (nx) { const im = new Image(); im.src = thumb(nx.id, 'hqdefault'); }   // next artwork ready before it's needed
 }
+/** Live TV started: pause the song/video (as if you pressed pause). */
+export function pauseForTV() { if (ytReady && loaded && playing) { userPaused = true; yt.pauseVideo(); } }
+/** Put the song back on the lock screen after TV stops. */
+export function resync() { if (S.cur) syncUI(); }
 export function playFrom(list, i) { S.queue = list.map(t => ({ ...t })); play(i); }
 export function toggle() {
   if (!S.cur) return toast('Search for a song and press play');
@@ -119,7 +123,7 @@ async function autoRadio() {
   if (!S.cur) return false;
   try {
     const v = !!S.cur.v;
-    const { tracks } = await searchTracks(v ? S.cur.artist : `${S.cur.artist} songs`, { songs: !v });
+    const { tracks } = await searchTracks(v ? S.cur.artist : `${S.cur.artist} songs`, { songs: !v, bg: true });
     const seen = new Set([...S.queue.map(t => t.id), ...S.history.slice(0, 30).map(t => t.id)]);
     const add = keep(tracks).filter(t => !seen.has(t.id)).slice(0, 12);
     if (!add.length) return false;

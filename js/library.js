@@ -2,7 +2,7 @@
 import { $, ic, esc, buzz, views } from './util.js';
 import { S, persist, isLiked } from './state.js';
 import { toast, modal, closeModal, openMenu, askText } from './ui.js';
-import { playlistTracks, errMsg } from './api.js';
+import { playlistTracks, searchTracks, errMsg } from './api.js';
 import { queueNext, queueAdd, removeQueue, toggleVideoView } from './player.js';
 import { refreshLikes } from './render.js';
 import { heartBurst, flyTo } from './fx.js';
@@ -29,6 +29,39 @@ export function addToPlaylist(name, t) {
   (S.playlists[name] ||= []);
   if (S.playlists[name].some(x => x.id === t.id)) return false;
   S.playlists[name].push({ ...t }); persist(); S.hooks.side(); return true;
+}
+/** "Add songs" panel on a playlist: your liked + recently played songs (free) and a YouTube search. */
+export function addSongsDialog(name) {
+  const inPl = () => new Set((S.playlists[name] || []).map(t => t.id));
+  const local = () => { const seen = new Set(), out = [];
+    for (const t of [...S.likes, ...S.history, ...Object.values(S.playlists).flat()]) if (!t.v && !seen.has(t.id)) { seen.add(t.id); out.push(t); }
+    return out; };
+  let shown = [], mode = 'local';
+  const rowH = (t, i, has) => `<div class="asr"><img src="${esc(t.art)}" alt="" loading="lazy"><div class="tx"><b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div><button class="ib ${has ? 'on' : ''}" data-add="${i}" title="${has ? 'Added' : 'Add'}">${ic(has ? 'check' : 'plus')}</button></div>`;
+  modal(`<h3>Add songs to “${esc(name)}”</h3>
+    <form class="asf" id="asf"><input type="search" id="asq" placeholder="Search YouTube or filter your songs" autocomplete="off" enterkeyhint="search"><button class="btn sm" type="submit">Search</button></form>
+    <div class="muted ash" id="ash"></div><div class="asl" id="asl"></div>
+    <div class="btns"><button class="btn" data-x>Done</button></div>`, b => {
+    const box = $('#asl', b), hint = $('#ash', b), q = $('#asq', b);
+    const draw = list => { shown = list; const has = inPl(); box.innerHTML = list.length ? list.map((t, i) => rowH(t, i, has.has(t.id))).join('') : `<p class="muted" style="padding:14px 4px">${mode === 'local' ? 'Nothing here yet. Search YouTube above.' : 'No songs found.'}</p>`; };
+    const showLocal = () => { mode = 'local'; const f = q.value.trim().toLowerCase(); hint.textContent = f ? 'From your songs. Tap Search to look on YouTube.' : 'Your liked & recently played songs'; draw(local().filter(t => !f || (t.title + ' ' + t.artist).toLowerCase().includes(f)).slice(0, 60)); };
+    showLocal();
+    q.oninput = showLocal;
+    $('#asf', b).onsubmit = async e => {
+      e.preventDefault(); const v = q.value.trim(); if (!v) return;
+      mode = 'yt'; hint.textContent = 'Searching YouTube…'; q.blur();
+      try { const { tracks } = await searchTracks(v); hint.textContent = `YouTube results for “${v}”`; draw(tracks); }
+      catch (err) { hint.textContent = errMsg(err); }
+    };
+    box.onclick = e => {
+      const btn = e.target.closest('[data-add]'); if (!btn) return;
+      const t = shown[+btn.dataset.add];
+      if (addToPlaylist(name, t)) { btn.classList.add('on'); btn.innerHTML = ic('check'); buzz(10); toast(`Added to ${name}`); }
+      else { S.playlists[name] = S.playlists[name].filter(x => x.id !== t.id); persist(); S.hooks.side(); btn.classList.remove('on'); btn.innerHTML = ic('plus'); toast(`Removed from ${name}`); }
+    };
+    $('[data-x]', b).onclick = () => { closeModal(); S.hooks.refresh(); };
+    b.addEventListener('mousedown', e => { if (e.target === b) S.hooks.refresh(); });   // closed by tapping outside
+  });
 }
 export function newPlaylist(then, initial) {
   askText('New playlist', 'My playlist', n => {

@@ -30,10 +30,10 @@ export const Views = {
     // One "<language> hits" row per language plus favourite-artist rows, interleaved by the language mix
     // (70/30 → about 4 English rows for every 2 Tamil ones).
     const groups = {};
-    mix().forEach(([l]) => (groups[l] = [{ id: 'hl' + l, lang: l, title: `${LANGS[l]} hits`, load: () => { const x = langSearch(l); return searchTracks(x.q, { ...x.opt, safe: true }).then(r => r.tracks); } }]));
+    mix().forEach(([l]) => (groups[l] = [{ id: 'hl' + l, lang: l, title: `${LANGS[l]} hits`, load: () => { const x = langSearch(l); return searchTracks(x.q, { ...x.opt, safe: true, bg: true }).then(r => r.tracks); } }]));
     (S.prefs.artists || []).forEach((a, i) => {
       const l = artistLang(a);
-      groups[l]?.push({ id: 'ha' + i, title: `${a} hits`, load: () => searchTracks(`${a} hit songs`, { ...langOpt(l), safe: true }).then(r => r.tracks) });
+      groups[l]?.push({ id: 'ha' + i, title: `${a} hits`, load: () => searchTracks(`${a} hit songs`, { ...langOpt(l), safe: true, bg: true }).then(r => r.tracks) });
     });
     const slots = [...weave(groups, 6), { id: 'htr', title: 'Trending now', min: 6, load: () => trending('10') }];
     const langNames = mixLabel() || 'All languages';
@@ -61,9 +61,9 @@ export const Views = {
     if (!tokCheck()) return;
     const likedSongs = keep(songsOnly(S.likes));
     if (likedSongs.length) {
-      const a = likedSongs[Math.floor(Math.random() * Math.min(likedSongs.length, 6))].artist;
+      const a = likedSongs[Math.floor(Date.now() / 864e5) % Math.min(likedSongs.length, 6)].artist;   // one artist per day, so it's one search a day at most
       try {
-        const { tracks } = await searchTracks(a + ' songs', { safe: true }); if (!tokCheck()) return;
+        const { tracks } = await searchTracks(a + ' songs', { safe: true, bg: true }); if (!tokCheck()) return;
         const f = keep(tracks).filter(t => !isLiked(t)).slice(0, 15);
         if (f.length >= 4) { $('#hB').innerHTML = `<h2>Because you liked ${esc(a)}</h2>${carHtml(f, 'hb')}`; S.hooks.reveal($('#hB')); }
       } catch { /* optional section */ }
@@ -89,7 +89,7 @@ export const Views = {
       // Some categories have no chart in some regions → fall back to a search.
       try {
         const n = VCATS.find(x => x[0] === c)?.[1] || 'trending';
-        const { tracks } = await searchTracks(n + ' videos', { songs: false }); if (!tokCheck()) return;
+        const { tracks } = await searchTracks(n + ' videos', { songs: false, bg: true }); if (!tokCheck()) return;
         $('#vT').innerHTML = `<h2>${esc(n)}</h2>${vgridHtml(tracks, 'vt')}`; S.hooks.reveal($('#vT'));
       } catch { apiFail($('#vT'), e); }
     }
@@ -133,12 +133,10 @@ export const Views = {
             const tmp = r.tracks.map((t, i) => (songs ? row : vcard)(t, 'sr', start + i)).join('');
             $(songs ? '#srl .rows' : '#srl .vgrid').insertAdjacentHTML('beforeend', tmp);
             S.hooks.marked(); S.hooks.reveal($('#srl'));
-            if (nt) { more.textContent = 'Load more'; delete more.dataset.busy; } else { more.remove(); io.disconnect(); }
+            if (nt) { more.textContent = 'Load more'; delete more.dataset.busy; } else more.remove();
           } catch (e) { more.textContent = 'Load more'; delete more.dataset.busy; S.hooks.toastErr(e); }
         };
-        more.onclick = load;
-        // Infinite scroll: load the next page when the button scrolls into view.
-        const io = new IntersectionObserver(es => es[0].isIntersecting && load(), { root: $('#view'), rootMargin: '300px' }); io.observe(more);
+        more.onclick = load;   // a tap, not auto-scroll: every extra page is a full YouTube search
       }
     } catch (e) { if (tokCheck()) apiFail($('#sr'), e); }
   },
@@ -170,7 +168,7 @@ export const Views = {
   playlist(el, _t, name) {
     const l = S.playlists[name];
     if (!l) { el.innerHTML = empty('library', 'Playlist not found.'); return; }
-    list(el, { title: name, tracks: l, label: 'Your playlist', pl: name, emptyText: 'Empty. Use ⋯ on any song → Add to playlist.' });
+    list(el, { title: name, tracks: l, label: 'Your playlist', pl: name, emptyText: 'Empty for now. Tap “Add songs” above, or use ⋯ on any song → Add to playlist.' });
   },
 
   async ytpl(el, tokCheck, id, params) {
@@ -197,7 +195,7 @@ export const Views = {
 
 /* ---------------- endless Songs home ----------------
    Each extra row is a YouTube playlist (≈2 quota units) found by a playlist search (100 units,
-   shared by ~6 rows, cached 24 h), so scrolling a long way stays cheap. */
+   shared by up to 12 rows, kept 7 days), so scrolling a long way stays cheap. */
 const shown = new Set();
 const FLAVOURS = {
   ta: ['tamil hits', 'tamil melody songs', 'tamil kuthu songs', 'tamil love songs', 'tamil 90s hits', 'tamil gaana songs', 'tamil sad songs', 'tamil workout songs', 'tamil 2000s hits', 'tamil party songs'],
@@ -221,8 +219,8 @@ function startFeed(tokCheck) {
       const qs = st.g[l] || [], i = st.qi[l] || 0;
       if (i >= qs.length) return false;
       st.qi[l] = i + 1;
-      const pls = await searchPlaylists(qs[i].q + ' playlist', { ...langOpt(l), safe: true });
-      (st.pls[l] ||= []).push(...pls.filter(p => !st.seen.has(p.id) && !isExplicit(p)).slice(0, 4));
+      const pls = await searchPlaylists(qs[i].q + ' playlist', { ...langOpt(l), safe: true, bg: true });
+      (st.pls[l] ||= []).push(...pls.filter(p => !st.seen.has(p.id) && !isExplicit(p)).slice(0, 12));   // one search feeds up to 12 rows
     }
     return true;
   }
@@ -266,7 +264,7 @@ function list(el, o) {
   if (plView.key !== o.title) plView = { key: o.title, sort: 'custom', q: '' };
   const tracks = o.tracks;
   el.innerHTML = `<div class="hero">${o.bg ? `<div class="cover big-ic" style="background:${o.bg}">${ic(o.later ? 'clock' : 'heartf')}</div>` : mosaic(tracks)}<div><small>${o.label}</small><h1>${esc(o.title)}</h1><div class="muted">${tracks.length} ${o.grid ? 'videos' : 'tracks'} ${totalDur(tracks) ? '· ' + totalDur(tracks) : ''}</div></div></div>
-    <div class="acts"><button class="pbtn" data-playall="pl" ${tracks.length ? '' : 'disabled'}>${ic('play')}</button><button class="btn sec" data-shufall="pl">${ic('shuffle')}Shuffle</button><button class="btn sec" data-queueall="pl" title="Add all to queue">${ic('queue')}Queue all</button>${o.pl ? `<button class="ib" data-act="renamepl" title="Rename">${ic('edit')}</button><button class="ib" data-act="delpl" title="Delete playlist">${ic('trash')}</button>` : ''}
+    <div class="acts"><button class="pbtn" data-playall="pl" ${tracks.length ? '' : 'disabled'}>${ic('play')}</button>${o.pl ? `<button class="btn" data-addsongs="${esc(o.pl)}">${ic('plus')}Add songs</button>` : ''}<button class="btn sec" data-shufall="pl">${ic('shuffle')}Shuffle</button><button class="btn sec" data-queueall="pl" title="Add all to queue">${ic('queue')}Queue all</button>${o.pl ? `<button class="ib" data-act="renamepl" title="Rename">${ic('edit')}</button><button class="ib" data-act="delpl" title="Delete playlist">${ic('trash')}</button>` : ''}
       ${tracks.length > 3 ? `<span class="grow"></span><label class="find">${ic('search')}<input id="plq" placeholder="Find in ${o.grid ? 'list' : 'playlist'}" value="${esc(plView.q)}"></label><button class="btn sec sm" id="plsort">${ic('tune')}${SORTS.find(s => s[0] === plView.sort)[1]}</button>` : ''}</div>
     <div id="pll"></div>`;
   S.LISTS.__pl = o.pl;
@@ -280,7 +278,7 @@ function list(el, o) {
     const canDrag = !!o.pl && plView.sort === 'custom' && !q;
     $('#pll').innerHTML = !tracks.length ? empty(o.grid ? 'video' : 'note', o.emptyText) : !l.length ? empty('search', 'No matches.') : o.grid ? vgridHtml(l, 'pl') : rowsHtml(l, 'pl', { drag: canDrag });
     S.hooks.marked(); S.hooks.reveal($('#pll'));
-    if (canDrag && window.Sortable) sortables.push(new Sortable($('#pll .rows'), { handle: '.dh', animation: 220, easing: 'cubic-bezier(.22,1,.36,1)', ghostClass: 'ghost', onEnd: e => {
+    if (canDrag && window.Sortable && $('#pll .rows')) sortables.push(new Sortable($('#pll .rows'), { handle: '.dh', animation: 220, easing: 'cubic-bezier(.22,1,.36,1)', ghostClass: 'ghost', onEnd: e => {
       const arr = S.playlists[o.pl], [t] = arr.splice(e.oldIndex, 1); arr.splice(e.newIndex, 0, t); persist(); S.hooks.side(); draw();
     } }));
   };
