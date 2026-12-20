@@ -363,4 +363,18 @@ addEventListener('online', () => toast('Back online'));
 hydrate(); applyTheme(); renderSide(); P.restoreLast(); setMode(location.hash.startsWith('#/videos') ? 'videos' : 'songs'); route(); Sync.init();
 requestAnimationFrame(() => moveInd($('#modesw'), $(`#modesw a[data-m="${S.mode}"]`)));
 addEventListener('resize', debounce(() => { lastInd.delete($('#modesw')); moveInd($('#modesw'), $(`#modesw a[data-m="${S.mode}"]`)); }, 100));
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+/* Updates: check for a new version on start, when you come back to the app and every 30 min.
+   When one is installed, reload once so old and new files never mix (but not in the middle of a song or TV). */
+if ('serviceWorker' in navigator) {
+  const hadOld = !!navigator.serviceWorker.controller;
+  let reg = null, reloaded = false;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { reg = r; r.update().catch(() => {}); }).catch(() => {});
+  setInterval(() => reg?.update().catch(() => {}), 30 * 60e3);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) reg?.update().catch(() => {}); });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadOld || reloaded) return;
+    reloaded = true;
+    if (P.isPlaying() || TV.active()) toast('Wave was updated: the new version loads next time you open it');
+    else location.reload();
+  });
+}
