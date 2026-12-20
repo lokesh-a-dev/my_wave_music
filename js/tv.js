@@ -136,7 +136,7 @@ const byId = id => byIdMap.get(id);
 
 /** Channels that pass your filters (country, hide geo-blocked / failed). */
 function visible(list) {
-  return list.filter(c => (!prefs.cc || c.cc === prefs.cc) && (prefs.geo || (!c.geo && c.web !== false)) && !(prefs.bad && isBad(c.id)));
+  return list.filter(c => (!prefs.lang || (c.lang || 'en') === prefs.lang) && (!prefs.cc || c.cc === prefs.cc) && (prefs.geo || (!c.geo && c.web !== false)) && !(prefs.bad && isBad(c.id)));
 }
 /** Best first: ones that worked for you, famous ones, ones with a guide picture, 24/7, not region-locked, US/UK/India…, HD. */
 const rank = (a, b) => (works(b.id) - works(a.id)) || (a.hot - b.hot) || (!!showImg(b) - !!showImg(a)) || (!!nowNext(b.id).now - !!nowNext(a.id).now)
@@ -151,6 +151,20 @@ function inCat(c, list = all) {
   return c === 'hot' ? l.sort((a, b) => (works(b.id) - works(a.id)) || a.hot - b.hot) : l.sort(rank);
 }
 
+
+/* ---------- languages: English and Tamil ---------- */
+const LANG = [['', 'All'], ['en', 'English'], ['ta', 'தமிழ் Tamil']];
+const langBar = () => `<div class="tvlang" role="group" aria-label="Language">${LANG.map(([k, n]) => `<button class="${(prefs.lang || '') === k ? 'on' : ''}" data-tvact="lang" data-l="${k}">${n}</button>`).join('')}</div>`;
+const TA_ROWS = [['news', 'செய்திகள் · Tamil news'], ['movies', 'திரைப்படம் · Tamil movies'], ['entertainment', 'பொழுதுபோக்கு · Tamil entertainment'], ['music', 'இசை · Tamil music'], ['kids', 'குழந்தைகள் · Tamil kids'], ['religious', 'பக்தி · Tamil devotional']];
+/** Tamil rows on the TV home (with "All", they come right after On now; with Tamil only, devotional is shown too). */
+function tamilRows(list) {
+  if (prefs.lang === 'en') return '';
+  const ta = list.filter(c => c.lang === 'ta');
+  if (!ta.length) return '';
+  const rows = TA_ROWS.filter(([k]) => prefs.lang === 'ta' ? !HOME_ROWS.includes(k) || k === 'religious' : true);
+  return (prefs.lang === 'ta' ? '' : rowHtml('tta', 'தமிழ் · Tamil channels', uniq(visible(ta).sort(rank)), '', true)) +
+    rows.map(([k, n]) => rowHtml('tta' + k, n, uniq(inCat(k, ta)))).join('');
+}
 /* ---------- TV guide (what's on now / next) ---------- */
 let epg = {}, epgP = null;
 export function guide() {
@@ -661,8 +675,8 @@ const LISTS = {};   // ctx → channel list, for tile clicks and next/prev
 let gridState = null, guideTimer = 0;
 export async function view(el, tokCheck, _arg, params) {
   const c = params.get('c') || '', q = (params.get('q') || '').trim();
-  el.innerHTML = `<div class="hello tvh"><h1>Live TV</h1><button class="pill tvpill" data-tvact="country">${ic('globe')}<span>${prefs.cc ? `${flag(prefs.cc)} ${esc(countryName(prefs.cc))}` : 'English · all countries'}</span>${ic('chd')}</button></div>
-    <div class="tvslot"></div><div id="tvinfo" class="tvinfo" hidden></div>
+  el.innerHTML = `<div class="hello tvh"><h1>Live TV</h1><button class="pill tvpill" data-tvact="country">${ic('globe')}<span>${prefs.cc ? `${flag(prefs.cc)} ${esc(countryName(prefs.cc))}` : 'All countries'}</span>${ic('chd')}</button></div>
+    ${langBar()}<div class="tvslot"></div><div id="tvinfo" class="tvinfo" hidden></div>
     <form class="tvsearch" id="tvsf"><i>${ic('search')}</i><input id="tvq" type="search" placeholder="Search channels and shows" value="${esc(q)}" autocomplete="off" enterkeyhint="search"><button type="button" class="ib" data-tvact="settings" title="TV settings">${ic('tune')}</button></form>
     <div class="chips scrollx tvcats">${[['', 'For you'], ['movies', '🎬 Movies'], ['onnow', '📺 On now'], ['fav', '★ Favourites'], ...CATS.filter(x => x[0] !== 'hot' && x[0] !== 'movies'), ['hot', '🔥 Popular']].map(([k, n]) => `<a class="chip ${k === c && !q ? 'on' : ''}" href="#/tv${k ? '?c=' + k : ''}">${esc(n)}</a>`).join('')}</div>
     <div id="tvbody"><div class="tvgrid">${Array.from({ length: 12 }, () => '<div class="tvt sk"></div>').join('')}</div></div>`;
@@ -710,10 +724,11 @@ function home(list) {
     rowHtml('trec', `Continue watching <a href="#" data-tvact="clearrecent" class="tvclr">Clear</a>`, inCat('recent', list)) +
     movieRow(list) +
     rowHtml('tnow', '📺 On now', uniq(inCat('onnow', list)), 'onnow', true) +
+    tamilRows(list) +
     rowHtml('tfav', '★ Your favourites', inCat('fav', list), 'fav') +
     HOME_ROWS.map(k => rowHtml('tr' + k, esc(CAT_NAME[k]), uniq(inCat(k, list)), k)).join('') +
     rowHtml('thot', '🔥 Popular channels', inCat('hot', list), 'hot') +
-    `<p class="muted tvfoot">${n.toLocaleString()} English-only channels${prefs.cc ? ` from ${esc(countryName(prefs.cc))}` : ' from around the world'} · free streams from the public iptv-org list, guide from free XMLTV sources. Some channels may be offline or region-locked; Wave skips those for you.</p>`;
+    `<p class="muted tvfoot">${n.toLocaleString()} ${{ en: 'English', ta: 'Tamil' }[prefs.lang] || 'English and Tamil'} channels${prefs.cc ? ` from ${esc(countryName(prefs.cc))}` : ' from around the world'} · free streams from the public iptv-org list, guide from free XMLTV sources. Some channels may be offline or region-locked; Wave skips those for you.</p>`;
   S.hooks.reveal?.($('#tvbody'));
 }
 /* ---------- Movies: every movie on the free movie channels, now and later today ----------
@@ -762,7 +777,7 @@ let mvTimer = 0;
 export async function moviesView(el, tokCheck, _arg, params) {
   const tab = params.get('t') || '', q = (params.get('q') || '').trim();
   el.innerHTML = `<div class="hello tvh mvh"><div><h1>Movies</h1><p class="muted">Free movies on live TV · now and later today</p></div><button class="pill tvpill" data-tvact="country">${ic('globe')}<span>${prefs.cc ? `${flag(prefs.cc)} ${esc(countryName(prefs.cc))}` : 'All countries'}</span>${ic('chd')}</button></div>
-    <div class="tvslot"></div><div id="tvinfo" class="tvinfo" hidden></div>
+    ${langBar()}<div class="tvslot"></div><div id="tvinfo" class="tvinfo" hidden></div>
     <form class="tvsearch" id="mvsf"><i>${ic('search')}</i><input id="mvq" type="search" placeholder="Search movies" value="${esc(q)}" autocomplete="off" enterkeyhint="search"><button type="button" class="ib mvview" data-tvact="mvview" title="${prefs.mvview === 'table' ? 'Show as cards' : 'Show as a table'}">${ic(prefs.mvview === 'table' ? 'grid' : 'list')}</button><button type="button" class="ib" data-tvact="mvsort" title="Sort">${ic('sort')}</button></form>
     <div class="chips scrollx tvcats">${MV_TABS.map(([k, n]) => `<a class="chip ${k === tab ? 'on' : ''}" href="#/movies${k ? '?t=' + k : ''}">${esc(n)}${k === 'rem' && reminders.length ? ` <b class="cnt">${reminders.length}</b>` : ''}</a>`).join('')}</div>
     <div id="tvbody"><div class="tvgrid mvgrid">${Array.from({ length: 8 }, () => '<div class="tvt sk"></div>').join('')}</div></div>`;
@@ -913,6 +928,7 @@ document.addEventListener('click', e => {
   else if (k === 'fav') toggleFav(cur);
   else if (k === 'listen') toggleListen();
   else if (k === 'country') countryDialog();
+  else if (k === 'lang') { prefs.lang = a.dataset.l || ''; saveP(); buzz?.(8); S.hooks.refresh(); }
   else if (k === 'settings') settingsMenu(a);
   else if (k === 'reload') { all = null; S.hooks.refresh(); }
   else if (k === 'clearrecent') clearRecent();

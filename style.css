@@ -974,3 +974,10 @@ h2:has(.plsortb){display:flex;align-items:center}
 .mcl h4{margin:12px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--mute)}
 .mcr{display:flex;align-items:center;justify-content:space-between;padding:4px 6px;border-radius:8px}.mcr:hover{background:var(--hover)}
 @media(max-width:860px){.chav{width:64px}.chav img,.chav span{width:50px;height:50px}}
+
+/* ===== TV / Movies language switch ===== */
+.tvlang{display:inline-flex;gap:2px;padding:3px;border-radius:999px;background:var(--hover);margin:2px 0 10px}
+.tvlang button{border:0;background:none;color:var(--mute);font:inherit;font-size:13px;font-weight:600;padding:6px 14px;border-radius:999px;cursor:pointer;transition:background .2s,color .2s}
+.tvlang button.on{background:var(--fg);color:var(--bg)}
+.tvlang button:not(.on):hover{color:var(--fg)}
+@media(max-width:860px){.tvlang{display:flex;width:100%}.tvlang button{flex:1;padding:7px 6px}}

@@ -30,6 +30,10 @@ GUIDES = [  # (url, how its channel ids map to ours: iptv-org ids, or by channel
 ]
 SITE = 'https://lokesh-a-dev.github.io'   # the app's address: streams must allow web pages from here (CORS)
 RELAY = re.compile(r'^https://jmp2\.uk/')
+# Paid channels: what shows up for them in public lists are copies taken from cable / satellite apps, not the broadcaster's own free stream.
+PAID = re.compile(r'^(sun |sun tv|ktv|adithya|chutti|zee |colors|star |vijay|history tv18|travelxp|kalaignar|isai aruvi|sirippoli|chithiram|movies now|jaya |murasu)', re.I)
+PAID_NET = {'Colors', 'JioStar', 'Kalaignar TV', 'Times Network', 'Sun TV Network', 'Zee', 'Star India', 'Viacom18'}
+RESTREAM = re.compile(r'tataplay|tatasky|jalworld|raw\.githubusercontent|vercel\.app|/28072023/', re.I)
 
 
 def norm(name):   # "Sky News HD" / "SKY NEWS" → "skynews"
@@ -132,11 +136,18 @@ def build_channels():
         ch = channels[cid]
         if ch.get('is_nsfw') or ch.get('closed') or ADULT.search(ch.get('name') or ''):
             continue
-        if not url.startswith('https://') or s.get('user_agent') or s.get('referrer') or RELAY.match(url):
+        if not url.startswith('https://') or s.get('user_agent') or s.get('referrer') or RELAY.match(url) or RESTREAM.search(url):
             continue   # browsers can't send custom headers, and http is blocked on an https site
         feed = feeds.get((cid, s.get('feed'))) or main_feed.get(cid)
-        if not feed or feed.get('languages') != ['eng']:
-            continue   # English only (channels that also air in other languages are left out)
+        langs = (feed or {}).get('languages') or []
+        if langs == ['eng']:
+            lang = 'en'
+        elif langs[:1] == ['tam']:
+            lang = 'ta'   # Tamil (channels that are mainly another language are left out)
+            if PAID.search(ch.get('name') or '') or (ch.get('network') or '') in PAID_NET:
+                continue
+        else:
+            continue
         labels = s.get('labels') or []
         geo, part = 'Geo-blocked' in labels, 'Not 24/7' in labels
         q = int(re.sub(r'\D', '', s.get('quality') or '') or 0)
@@ -145,7 +156,7 @@ def build_channels():
             logo = (logos.get((cid, feed['id'])) or logos.get((cid, None)) or (0, ''))[1]
             cats = sorted({CAT[x] for x in ch.get('categories') or [] if x in CAT}) or ['general']
             c = out[cid] = {'id': cid, 'name': ch['name'], 'logo': logo, 'cc': (ch.get('country') or '').lower(), 'cats': cats,
-                            'net': ch.get('network') or '', 'urls': [], 'q': 0, 'geo': True, 'part': True, 'epg': []}
+                            'net': ch.get('network') or '', 'lang': lang, 'urls': [], 'q': 0, 'geo': True, 'part': True, 'epg': []}
         c['urls'].append((geo, part, url))
         c['q'] = max(c['q'], q)
         c['geo'] = c['geo'] and geo
@@ -248,7 +259,7 @@ def main():
         json.dump({'v': 1, 'generated': gen, 'channels': lst}, f, separators=(',', ':'), ensure_ascii=False)
     with open(os.path.join(OUT, 'epg.json'), 'w') as f:
         json.dump({'v': 1, 'generated': gen, 'ch': epg}, f, separators=(',', ':'), ensure_ascii=False)
-    print(f'{len(lst)} English channels, guide for {len(epg)}', file=sys.stderr)
+    print(f"{len(lst)} channels ({sum(c['lang'] == 'ta' for c in lst)} Tamil), guide for {len(epg)}", file=sys.stderr)
 
 
 if __name__ == '__main__':
