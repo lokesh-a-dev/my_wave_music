@@ -157,7 +157,7 @@ function shortcuts() {
 /* ---------- one delegated click handler ---------- */
 const ACTIONS = {
   play: P.toggle, next: () => P.next(false), prev: P.prev, shuffle: P.toggleShuffle, repeat: P.cycleRepeat,
-  'np-open': () => P.openNP(), 'np-close': P.closeNP, 'np-lyrics': () => P.openNP('lyrics'), 'np-video': () => P.toggleVideoView(), langs: () => langsDialog(), stop: P.stopPlayer, skipb: () => P.seekBy(-10), skipf: () => P.seekBy(10), 'np-queue': () => { P.closeNP(); location.hash = '#/queue'; },
+  'np-open': () => P.openNP(), 'np-close': P.closeNP, 'np-lyrics': () => P.openNP('lyrics'), 'np-video': () => P.toggleVideoView(), vfs: () => P.videoFullscreen(), langs: () => langsDialog(), stop: P.stopPlayer, skipb: () => P.seekBy(-10), skipf: () => P.seekBy(10), 'np-queue': () => { P.closeNP(); location.hash = '#/queue'; },
   mute: P.toggleMute, newpl: () => Lib.newPlaylist(), impyt: Lib.importYT, export: Lib.exportData, theme: toggleTheme,
   clearhist: () => confirmBox('Clear history?', 'Your play history on this device will be removed.', () => { S.history = []; persist(); route(true); }, 'Clear'),
   delpl: () => {
@@ -252,7 +252,7 @@ $('#view').addEventListener('scroll', () => $('#top').classList.toggle('scrolled
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if ($('#modalbd')) return closeModal(); if ($('#layer .menu')) return closeMenu();
-    if ($('#sugg.show')) return hideSugg(); if (P.isNPOpen()) return P.closeNP();
+    if ($('#sugg.show')) return hideSugg(); if (P.isVFull()) return P.videoFullscreen(false); if (P.isNPOpen()) return P.closeNP();
   }
   if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== 'range') return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -275,6 +275,7 @@ document.addEventListener('keydown', e => {
   else if (k === 's') P.toggleShuffle();
   else if (k === 'r') P.cycleRepeat();
   else if (k === 'v') P.toggleVideoView();
+  else if (k === 'f' && e.shiftKey) P.videoFullscreen();
   else if (k === 'f') P.isNPOpen() ? P.closeNP() : P.openNP();
   else if (k === 'q') location.hash = '#/queue';
   else if (k === 'g') location.hash = { songs: '#/videos', videos: '#/tv', tv: '#/home' }[S.mode] || '#/home';

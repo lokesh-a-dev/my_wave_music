@@ -296,7 +296,11 @@ export function placeVideo() {
   if (!S.cur) { w.className = 'hidden'; return; }
   document.body.classList.toggle('vmode', videoView());
   let r, cls;
-  if (npOpen && videoView()) { r = $('#npVideo').getBoundingClientRect(); cls = 'over'; }
+  const full = isVFull();
+  document.body.classList.toggle('vfull', full);
+  $$('.js-vfs').forEach(b => { setIc(b, full ? 'fsx' : 'fs'); b.title = full ? 'Exit full screen (Esc)' : 'Full screen (Shift+F)'; });
+  if (full) { r = { left: 0, top: 0, width: innerWidth, height: innerHeight }; cls = 'full'; }
+  else if (npOpen && videoView()) { r = $('#npVideo').getBoundingClientRect(); cls = 'over'; }
   else if (videoView() && !npOpen) {
     const W = innerWidth <= 860 ? 176 : 240, H = Math.round(W * 9 / 16), b = $('#bar').getBoundingClientRect();
     r = { left: innerWidth - W - 12, top: b.top - H - 12, width: W, height: H }; cls = 'mini';
@@ -308,6 +312,29 @@ export function placeVideo() {
   Object.assign(w.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
   setTimeout(fitVideo, 600);
 }
+/* ---------- full-screen video ----------
+   the button → the browser's real full screen (sideways on phones) · turning the phone sideways while a video plays → fills the screen by itself */
+let vfull = false, landOff = false;
+const LAND = matchMedia('(orientation: landscape) and (max-height: 520px)');
+const vland = () => LAND.matches && !landOff && !document.body.classList.contains('tv-on');
+export const isVFull = () => videoView() && (vfull || vland());
+export function videoFullscreen(on = !isVFull()) {
+  if (!S.cur) return toast('Play a video first');
+  if (on) {
+    if (!vidOn) { vidOn = true; syncUI(); }
+    vfull = true; landOff = false;
+    const el = document.documentElement, go = el.requestFullscreen?.bind(el) || el.webkitRequestFullscreen?.bind(el);
+    if (go && !document.fullscreenElement) Promise.resolve(go({ navigationUI: 'hide' })).then(() => screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => {});
+  } else {
+    vfull = false; if (LAND.matches) landOff = true;   // stay small until the phone is turned upright again
+    if (document.fullscreenElement === document.documentElement) document.exitFullscreen?.().catch(() => {});
+    try { screen.orientation?.unlock?.(); } catch { /* not supported */ }
+  }
+  placeVideo(); buzz(8);
+}
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && vfull) { vfull = false; placeVideo(); } });
+LAND.addEventListener?.('change', () => { if (!LAND.matches) landOff = false; placeVideo(); });
+
 function fitVideo() {
   if (!ytReady || !yt.setSize) return;
   const r = $('#ytwrap').getBoundingClientRect(); if (r.width > 20) yt.setSize(Math.round(r.width), Math.round(r.height));
@@ -348,13 +375,14 @@ export function stopPlayer() {
   const showCtl = () => { w.classList.add('ctl'); clearTimeout(hideT); hideT = setTimeout(() => w.classList.remove('ctl'), 3000); };
   ov.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; x0 = e.clientX; dx = 0; moved = false; try { ov.setPointerCapture(e.pointerId); } catch { /* synthetic event */ } });
   ov.addEventListener('pointermove', e => {
-    if (x0 == null) return; dx = e.clientX - x0; if (Math.abs(dx) > 6) moved = true;
+    if (x0 == null || w.classList.contains('full')) return; dx = e.clientX - x0; if (Math.abs(dx) > 6) moved = true;
     if (moved) { w.style.transition = 'none'; w.style.transform = `translateX(${dx}px)`; w.style.opacity = String(Math.max(0.2, 1 - Math.abs(dx) / 260)); }
   });
   const end = () => {
     if (x0 == null) return; x0 = null; w.style.transition = '';
     if (Math.abs(dx) > 90) { w.style.transform = `translateX(${Math.sign(dx) * 400}px)`; w.style.opacity = '0'; setTimeout(() => { w.style.transform = ''; w.style.opacity = ''; stopPlayer(); }, 250); return; }
     w.style.transform = ''; w.style.opacity = '';
+    if (!moved && w.classList.contains('full')) { if (w.classList.contains('ctl')) w.classList.remove('ctl'); else showCtl(); return; }
     if (!moved) { if (w.classList.contains('ctl') || matchMedia('(hover:hover)').matches) openNP(); else showCtl(); }
   };
   ov.addEventListener('pointerup', end); ov.addEventListener('pointercancel', end);

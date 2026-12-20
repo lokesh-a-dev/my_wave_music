@@ -19,6 +19,7 @@ Object.assign(ICON, {
   star: 'M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z',
   starb: 'M22 9.24l-7.19-.62L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.63-7.03L22 9.24zM12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04 4.38.38-3.32 2.88 1 4.28L12 15.4z',
   hd: 'M19 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-8 12H9.5v-2h-2v2H6V9h1.5v2.5h2V9H11v6zm2-6h4c.55 0 1 .45 1 1v4c0 .55-.45 1-1 1h-4V9zm1.5 4.5h2v-3h-2v3z',
+  image: 'M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z',
   expand: 'M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z',
 });
 
@@ -50,7 +51,7 @@ const HOT = [/^Al Jazeera English$/, /^BBC News\b/, /^Sky News$/, /^DW English$/
 const ADULT = /playboy|hustler|penthouse|brazzers|erotic|adult|xxx|vivid|dorcel|redlight|private tv|venus|babes?\b|sexy|18\+|nsfw|porn|nude|blue hustler/i;
 
 /* ---------- saved state ---------- */
-const prefs = { geo: false, bad: true, cc: '', auto: true, q: 'auto', ...LS.get('tvp', {}) };   // geo: show geo-blocked · bad: hide failed · q: quality
+const prefs = { geo: false, bad: true, cc: '', auto: true, q: 'auto', thumbs: 'wifi', ...LS.get('tvp', {}) };   // geo: show geo-blocked · bad: hide failed · q: quality · thumbs: live previews
 const saveP = () => LS.set('tvp', prefs);
 let favs = LS.get('tvfav', []), recent = LS.get('tvrecent', []), health = LS.get('tvh', {});
 const DAY = 864e5;
@@ -67,8 +68,7 @@ const regionNames = (() => { try { return new Intl.DisplayNames(['en'], { type: 
 export const countryName = c => { if (!c) return 'International'; try { return regionNames?.of(ISO(c).toUpperCase()) || c.toUpperCase(); } catch { return c.toUpperCase(); } };
 export const flag = c => (c && /^[a-z]{2}$/.test(c) ? String.fromCodePoint(...[...ISO(c).toUpperCase()].map(ch => 127397 + ch.charCodeAt(0))) : '🌐');
 
-/* ---------- channel list ---------- */
-let all = null, loading = null;
+/* ---------- M3U fallback parser ---------- */
 /** Turn the M3U playlist into channels. Streams of the same channel (SD/HD copies) are merged as backups. */
 export function parseM3U(text) {
   const map = new Map(); let inf = null, opts = false;
@@ -105,23 +105,136 @@ export function parseM3U(text) {
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
+/* ---------- channel list ----------
+   data/tv.json is built every few hours by tools/build_tv.py (GitHub Actions): English-only channels.
+   If it can't be loaded, the public English playlist is used instead. */
+let all = null, loading = null, byIdMap = new Map();
+const PRIO = { us: 0, uk: 1, in: 2, ca: 3, au: 4, ie: 5, nz: 6, sg: 7, '': 8 };
+function prep(ch) {
+  const h = HOT.findIndex(re => re.test(ch.name)); ch.hot = h < 0 ? 999 : h;
+  ch.cats = [...new Set(ch.cats)]; if (h >= 0 && !ch.cats.includes('hot')) ch.cats.push('hot');
+  ch.lc = `${ch.name} ${ch.net || ''} ${countryName(ch.cc)}`.toLowerCase();
+  ch.base = ch.name.toLowerCase().replace(/\b(hd|sd|fhd|east|west|us|usa|uk|canada|australia|\d+)\b/g, '').replace(/[^a-z]+/g, ' ').trim() || ch.id;
+  ch.pr = PRIO[ch.cc] ?? 9;
+  return ch;
+}
 export function channels() {
   if (all) return Promise.resolve(all);
-  return loading ||= fetch(SRC).then(r => { if (!r.ok) throw new Error('TVLIST'); return r.text(); })
-    .then(t => (all = parseM3U(t))).finally(() => { loading = null; });
+  return loading ||= fetch('data/tv.json').then(r => { if (!r.ok) throw new Error('TVLIST'); return r.json(); })
+    .then(d => d.channels.filter(c => c.urls?.length && !ADULT.test(c.name) && !isExplicit({ title: c.name })).map(prep))
+    .catch(() => fetch(SRC).then(r => { if (!r.ok) throw new Error('TVLIST'); return r.text(); }).then(t => parseM3U(t).map(prep)))
+    .then(l => { all = l; byIdMap = new Map(l.map(c => [c.id, c])); return l; })
+    .finally(() => { loading = null; });
 }
-const byId = id => all?.find(c => c.id === id);
+const byId = id => byIdMap.get(id);
 
-/** Channels that pass your filters (country, hide geo-blocked / failed), best first. */
+/** Channels that pass your filters (country, hide geo-blocked / failed). */
 function visible(list) {
   return list.filter(c => (!prefs.cc || c.cc === prefs.cc) && (prefs.geo || !c.geo) && !(prefs.bad && isBad(c.id)));
 }
-const rank = (a, b) => (works(b.id) - works(a.id)) || (a.hot - b.hot) || (a.part - b.part) || (b.q >= 720) - (a.q >= 720) || a.name.localeCompare(b.name);
+/** Best first: ones that worked for you, famous ones, ones with a guide picture, 24/7, not region-locked, US/UK/India…, HD. */
+const rank = (a, b) => (works(b.id) - works(a.id)) || (a.hot - b.hot) || (!!showImg(b) - !!showImg(a)) || (!!nowNext(b.id).now - !!nowNext(a.id).now)
+  || (a.part - b.part) || (a.geo - b.geo) || (a.pr - b.pr) || ((b.q >= 720) - (a.q >= 720)) || a.name.localeCompare(b.name);
+/** One channel per family in rows ("ABC News Live 1…10" → one). */
+const uniq = l => { const seen = new Set(); return l.filter(c => !seen.has(c.base) && seen.add(c.base)); };
 function inCat(c, list = all) {
   if (c === 'fav') return favs.map(byId).filter(Boolean);
   if (c === 'recent') return recent.map(byId).filter(Boolean);
+  if (c === 'onnow') return visible(list.filter(x => showImg(x))).sort(rank);
   const l = visible(list.filter(x => x.cats.includes(c)));
-  return c === 'hot' ? l.sort((a, b) => a.hot - b.hot) : l.sort(rank);
+  return c === 'hot' ? l.sort((a, b) => (works(b.id) - works(a.id)) || a.hot - b.hot) : l.sort(rank);
+}
+
+/* ---------- TV guide (what's on now / next) ---------- */
+let epg = {}, epgP = null;
+export function guide() {
+  return epgP ||= fetch('data/epg.json').then(r => (r.ok ? r.json() : { ch: {} })).then(d => { epg = d.ch || {}; return epg; }).catch(() => { epgP = null; return epg; });
+}
+const nowS = () => Date.now() / 1000;
+const generic = (c, p) => !p || p[2].toLowerCase() === (c?.name || '').toLowerCase() || p[1] - p[0] > 8 * 3600;   // "24 Hour Free Movies" all day: not a real show
+/** { now, next, later[] } for a channel; a programme is [start, stop, title, subtitle, description, picture] */
+function nowNext(id) {
+  const t = nowS(), l = (epg[id] || []).filter(p => p[1] > t), c = byId(id);
+  const now = l[0] && l[0][0] <= t && !generic(c, l[0]) ? l[0] : null;
+  const later = l.filter(p => p[0] > t && !generic(c, p));
+  return { now, next: later[0] || null, later };
+}
+const showImg = c => nowNext(c.id).now?.[5] || '';
+const hhmm = s => new Date(s * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const pct = p => Math.max(0, Math.min(100, ((nowS() - p[0]) / (p[1] - p[0])) * 100));
+const minsLeft = p => Math.max(1, Math.round((p[1] - nowS()) / 60));
+
+/* ---------- live thumbnails ----------
+   1) the guide's picture of the current show, 2) a frame grabbed while you watch,
+   3) on Wi-Fi, a quick muted peek at channels on screen (lowest quality, one at a time, max 30 a session). */
+const snaps = new Map();   // id → { t, d: dataURL }
+const idb = (() => {
+  let dbp = null;
+  const open = () => dbp ||= new Promise((res, rej) => { const r = indexedDB.open('wave-tv', 1); r.onupgradeneeded = () => r.result.createObjectStore('thumbs'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  const run = (mode, fn) => open().then(db => new Promise((res, rej) => { const tx = db.transaction('thumbs', mode); fn(tx.objectStore('thumbs')); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); }));
+  return {
+    load: () => open().then(db => new Promise(res => { const m = []; const q = db.transaction('thumbs').objectStore('thumbs').openCursor(); q.onsuccess = () => { const c = q.result; if (c) { m.push([c.key, c.value]); c.continue(); } else res(m); }; q.onerror = () => res(m); })),
+    put: (k, v) => run('readwrite', s => s.put(v, k)), del: k => run('readwrite', s => s.delete(k)),
+  };
+})();
+const snapsReady = idb.load().then(m => m.forEach(([k, v]) => snaps.set(k, v))).catch(() => {});
+const SNAP_FRESH = 45 * 60e3;
+function grab(v) {   // → small JPEG data URL, or '' if the frame can't be read
+  try {
+    if (!v.videoWidth) return '';
+    const c = document.createElement('canvas'); c.width = 320; c.height = 180;
+    const g = c.getContext('2d'); g.drawImage(v, 0, 0, 320, 180);
+    const px = g.getImageData(140, 70, 40, 40).data; let sum = 0; for (let i = 0; i < px.length; i += 4) sum += px[i] + px[i + 1] + px[i + 2];
+    if (sum / (px.length / 4) < 12) return '';   // all black: not useful
+    return c.toDataURL('image/jpeg', 0.6);
+  } catch { return ''; }   // stream played by the phone itself (no CORS): the frame can't be read
+}
+function saveSnap(id, d) {
+  if (!d) return;
+  const v = { t: Date.now(), d }; snaps.set(id, v); idb.put(id, v).catch(() => {});
+  if (snaps.size > 160) [...snaps].sort((a, b) => a[1].t - b[1].t).slice(0, snaps.size - 160).forEach(([k]) => { snaps.delete(k); idb.del(k).catch(() => {}); });
+  $$(`#view .tvt[data-ch="${CSS.escape(id)}"] .tvth`).forEach(th => { if (!th.querySelector('.tvsnap.guide')) setThumb(th, d); });
+}
+function setThumb(th, src) {
+  let im = th.querySelector('.tvsnap');
+  if (!im) { im = document.createElement('img'); im.className = 'tvsnap'; im.alt = ''; im.decoding = 'async'; th.prepend(im); }
+  im.src = src; th.classList.add('has');
+}
+const thumbOf = c => { const g = showImg(c); if (g) return { src: g, guide: true }; const s = snaps.get(c.id); return s ? { src: s.d, age: Date.now() - s.t } : null; };
+const peekAllowed = () => {
+  if (prefs.thumbs === 'off' || document.hidden) return false;
+  const cn = navigator.connection; if (cn?.saveData) return false;
+  return prefs.thumbs === 'always' || !(cn && (cn.type === 'cellular' || /2g|3g/.test(cn.effectiveType || '')));
+};
+const peekQ = [], peeked = new Set(); let peeking = false, peekN = 0, peekIO = null;
+function wantPeek(id) {
+  const c = byId(id); if (!c || peeked.has(id) || isBad(id) || showImg(c)) return;
+  const s = snaps.get(id); if (s && Date.now() - s.t < SNAP_FRESH) return;
+  peeked.add(id); peekQ.push(id); pumpPeek();
+}
+async function pumpPeek() {
+  if (peeking || !peekQ.length || peekN >= 30 || !peekAllowed()) return;
+  peeking = true; const id = peekQ.shift(), c = byId(id);
+  if (c && $(`#view .tvt[data-ch="${CSS.escape(id)}"]`)) { peekN++; await peek(c).catch(() => {}); }
+  peeking = false; setTimeout(pumpPeek, 250);
+}
+async function peek(c) {
+  const Hls = await loadHls(); if (!Hls?.isSupported()) return;
+  const v = document.createElement('video'); v.muted = true; v.playsInline = true;
+  const h = new Hls({ startLevel: 0, capLevelToPlayerSize: false, maxBufferLength: 4, maxMaxBufferLength: 6, manifestLoadingMaxRetry: 0, levelLoadingMaxRetry: 0, fragLoadingMaxRetry: 0 });
+  await new Promise(res => {
+    let done = false; const fin = () => { if (done) return; done = true; clearTimeout(to); try { h.destroy(); } catch { /* gone */ } v.removeAttribute('src'); res(); };
+    const to = setTimeout(fin, 12000);
+    h.on(Hls.Events.MANIFEST_PARSED, () => { h.currentLevel = 0; v.play().catch(() => {}); });
+    h.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal) fin(); });
+    v.addEventListener('playing', () => setTimeout(() => { saveSnap(c.id, grab(v)); fin(); }, 700), { once: true });
+    h.loadSource(c.urls[0]); h.attachMedia(v);
+  });
+}
+function watchTiles() {   // queue peeks for tiles as they scroll into view
+  peekIO?.disconnect();
+  peekIO = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { wantPeek(e.target.dataset.ch); peekIO.unobserve(e.target); } }), { root: $('#view'), rootMargin: '100px' });
+  $$('#view .tvt[data-ch]').forEach(t => { if (!t.querySelector('.tvth.has')) peekIO.observe(t); });
 }
 
 /* ---------- player ---------- */
@@ -140,14 +253,14 @@ function buildBox() {
   if (box) return;
   box = document.createElement('div'); box.id = 'tvbox'; box.className = 'tvbox';
   box.innerHTML = `<video id="tvv" playsinline preload="none" disablepictureinpicture="false"></video>
-    <div class="tvspin"><i></i></div>
+    <div class="tvaud"></div><div class="tvspin"><i></i></div>
     <div class="tverr" hidden><b class="tverr-t">This channel isn’t working right now</b><span class="tverr-s"></span>
       <div><button class="btn sm sec" data-tv="retry">${ic('refresh')}Retry</button><button class="btn sm" data-tv="next">Next channel${ic('cr')}</button></div></div>
     <div class="tvov">
       <div class="tv-top"><span class="live"><i></i>LIVE</span><span class="tv-nm"></span><button class="ib" data-tv="close" title="Close TV (X)">${ic('close')}</button></div>
       <div class="tv-mid"><button class="ib" data-tv="prev" title="Previous channel (↑)">${ic('cl')}</button><button class="ib tv-pp" data-tv="toggle" title="Play / pause (Space)">${ic('pause')}</button><button class="ib" data-tv="next" title="Next channel (↓)">${ic('cr')}</button></div>
       <div class="tv-bot"><button class="ib" data-tv="mute" title="Mute (M)">${ic('vol')}</button><input type="range" class="tv-vol" min="0" max="100" value="${LS.get('tvvol', 100)}" aria-label="Volume"><span class="grow"></span>
-        <button class="ib" data-tv="fav" title="Favourite">${ic('starb')}</button><button class="ib" data-tv="quality" title="Quality">${ic('hd')}</button><button class="ib" data-tv="pip" title="Picture in picture">${ic('pip')}</button><button class="ib" data-tv="expand" title="Open TV">${ic('expand')}</button><button class="ib" data-tv="fs" title="Full screen (F)">${ic('fs')}</button></div>
+        <button class="ib" data-tv="listen" title="Listen only (L)">${ic('headph')}</button><button class="ib" data-tv="fav" title="Favourite">${ic('starb')}</button><button class="ib" data-tv="quality" title="Quality">${ic('hd')}</button><button class="ib" data-tv="pip" title="Picture in picture">${ic('pip')}</button><button class="ib" data-tv="expand" title="Open TV">${ic('expand')}</button><button class="ib" data-tv="fs" title="Full screen (F)">${ic('fs')}</button></div>
     </div>`;
   video = $('video', box);
   video.volume = LS.get('tvvol', 100) / 100;
@@ -155,7 +268,10 @@ function buildBox() {
   video.addEventListener('playing', () => {
     if (!cur) return; clearTimeout(watchdog); clearTimeout(stallT); box.classList.remove('wait'); $('.tverr', box).hidden = true;
     mark(cur.id, true); autoSkips = 0; setPP(); session(); pokeOv();
+    const my = tok; setTimeout(() => { if (my === tok && cur && !listening) saveSnap(cur.id, grab(video)); }, 2500);
   });
+  // refresh this channel's thumbnail now and then while you watch
+  setInterval(() => { if (cur && !document.hidden && !listening && !video.paused && video.readyState >= 3) saveSnap(cur.id, grab(video)); }, 60e3);
   video.addEventListener('waiting', () => {
     box.classList.add('wait'); clearTimeout(stallT);
     // stuck buffering: reconnect once at the live edge, then try the channel's backup stream
@@ -170,7 +286,7 @@ function buildBox() {
   box.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') pokeOv(); });
   $('.tv-vol', box).addEventListener('input', e => { video.volume = e.target.value / 100; video.muted = false; LS.set('tvvol', +e.target.value); });
   gestures();
-  document.addEventListener('fullscreenchange', () => { const on = document.fullscreenElement === box; box.classList.toggle('full', on); setIc('[data-tv="fs"]', on ? 'fsx' : 'fs'); });
+  document.addEventListener('fullscreenchange', () => { const on = document.fullscreenElement === box; box.classList.toggle('full', on); setIc('[data-tv="fs"]', on ? 'fsx' : 'fs'); landscape(); });
 }
 function setIc(sel, n) { const b = box && $(sel, box); if (b) b.innerHTML = ic(n); }
 const setPP = () => { setIc('.tv-pp', video && !video.paused ? 'pause' : 'play'); box?.classList.toggle('paused', !!video?.paused); };
@@ -192,6 +308,16 @@ function onBoxClick(e) {
   else if (a === 'fs') fullscreen();
   else if (a === 'expand') location.hash = '#/tv';
   else if (a === 'quality') qualityMenu(b);
+  else if (a === 'listen') toggleListen();
+}
+/** Listen only: hide the picture and drop to the lowest quality (saves data and battery, e.g. with the screen off). */
+let listening = false;
+export function toggleListen(on = !listening) {
+  if (!box) return;
+  listening = on; box.classList.toggle('audio', on); document.body.classList.toggle('tvaudio', on);
+  setIc('[data-tv="listen"]', on ? 'video' : 'headph'); $('[data-tv="listen"]', box)?.classList.toggle('on', on);
+  applyQuality(); paintInfo(); landscape();
+  toast(on ? 'Listening only: picture off, lowest quality' : 'Picture back on');
 }
 /** Swipe left / right on the picture to change channel, double-tap for full screen. */
 function gestures() {
@@ -214,7 +340,7 @@ export async function start(ch, list, si = 0, retry = false) {
   if (list?.length) ctxList = list;
   S.hooks.pauseYT?.();
   recent = [ch.id, ...recent.filter(x => x !== ch.id)].slice(0, 24); LS.set('tvrecent', recent);
-  dock(); paintInfo();
+  dock(); paintInfo(); landscape();
   box.classList.add('wait', 'ov'); $('.tverr', box).hidden = true;
   teardown();
   const url = ch.urls[si];
@@ -278,11 +404,12 @@ export function stop() {
   tok++; clearTimeout(watchdog); clearTimeout(stallT);
   if (document.fullscreenElement === box) document.exitFullscreen?.().catch(() => {});
   if (document.pictureInPictureElement === video) document.exitPictureInPicture?.().catch(() => {});
-  teardown(); cur = null; box.remove(); document.body.classList.remove('tv-on', 'tv-mini');
+  teardown(); cur = null; box.remove(); document.body.classList.remove('tv-on', 'tv-mini', 'tvland');
   $$('.tvslot').forEach(s => s.classList.remove('on'));
   S.hooks.tvStopped?.(); paintInfo(); markTiles();
 }
 function fullscreen() {
+  if (document.body.classList.contains('tvland') && !document.fullscreenElement) { document.body.classList.remove('tvland'); box.requestFullscreen?.().catch(() => {}); return; }
   if (document.fullscreenElement) { document.exitFullscreen?.().catch(() => {}); return; }
   const go = box.requestFullscreen?.bind(box) || box.webkitRequestFullscreen?.bind(box);
   if (!go) return video.webkitEnterFullscreen?.();
@@ -293,6 +420,7 @@ async function pip() { try { if (document.pictureInPictureElement) await documen
 /* quality: Auto / Data saver (≤ 480p) / Best */
 function applyQuality() {
   if (!hls || !hls.levels?.length) return;
+  if (listening || (document.hidden && !document.pictureInPictureElement)) { hls.autoLevelCapping = 0; return; }   // nobody's looking: sound only needs the smallest stream
   const lv = hls.levels.map((l, i) => ({ i, h: l.height || 0 }));
   if (prefs.q === 'saver') { const ok = lv.filter(l => l.h && l.h <= 480); hls.autoLevelCapping = ok.length ? Math.max(...ok.map(l => l.i)) : 0; }
   else if (prefs.q === 'best') { hls.autoLevelCapping = -1; hls.nextLevel = lv.reduce((a, b) => (b.h > a.h ? b : a)).i; }
@@ -307,17 +435,27 @@ function qualityMenu(anchor) {
 /* media session: lock screen / headphone buttons change channel */
 function session() {
   if (!('mediaSession' in navigator) || !cur) return;
-  const art = cur.logo ? [{ src: cur.logo, sizes: '512x512' }] : [];
-  navigator.mediaSession.metadata = new MediaMetadata({ title: cur.name, artist: `Live TV · ${countryName(cur.cc)}`, album: 'Wave TV', artwork: art });
+  const now = nowNext(cur.id).now;
+  const art = [now?.[5], cur.logo].filter(Boolean).map(src => ({ src, sizes: '512x512' }));
+  navigator.mediaSession.metadata = new MediaMetadata({ title: now ? now[2] : cur.name, artist: now ? `${cur.name} · Live TV` : `Live TV · ${countryName(cur.cc)}`, album: 'Wave TV', artwork: art });
   const H = [['play', () => { userPaused = false; video.play().catch(() => {}); }], ['pause', () => { userPaused = true; video.pause(); }],
-    ['nexttrack', () => step(1)], ['previoustrack', () => step(-1)], ['stop', stop], ['seekforward', null], ['seekbackward', null], ['seekto', null]];
+    ['nexttrack', () => step(1)], ['previoustrack', () => step(-1)], ['stop', stop], ['seekforward', null], ['seekbackward', null], ['seekto', null],
+    ['enterpictureinpicture', () => { if (!listening) video.requestPictureInPicture?.().catch(() => {}); }]];   // auto picture-in-picture when you switch tabs (Chrome)
   for (const [a, f] of H) { try { navigator.mediaSession.setActionHandler(a, f); } catch { /* unsupported */ } }
   navigator.mediaSession.playbackState = 'playing';
 }
 document.addEventListener('visibilitychange', () => {
+  if (!cur) return;
+  applyQuality();   // lowest while the screen is off, back up when you look again
   if (document.hidden) { hiddenAt = Date.now(); return; }
-  if (cur && video?.paused && !userPaused && $('.tverr', box).hidden) video.play().catch(() => {});
+  if (video?.paused && !userPaused && $('.tverr', box).hidden) video.play().catch(() => {});
+  session();
 });
+
+/* turn the phone sideways while TV plays → picture fills the screen (no tap needed) */
+const LAND = matchMedia('(orientation: landscape) and (max-height: 520px)');
+function landscape() { document.body.classList.toggle('tvland', !!cur && !listening && LAND.matches && !document.fullscreenElement); }
+LAND.addEventListener?.('change', landscape);
 
 /* ---------- where the picture lives: the TV page, or the mini player elsewhere ---------- */
 function dock() {
@@ -332,15 +470,22 @@ export function beforeRoute() { if (cur && box && box.closest('#view')) { let m 
 export function afterRoute() { if (cur) dock(); }
 
 function paintInfo() {
+  const g = cur ? nowNext(cur.id) : null;
   if (box && cur) {
-    $('.tv-nm', box).innerHTML = `${cur.logo ? `<img class="tvlg" src="${esc(cur.logo)}" alt="" referrerpolicy="no-referrer">` : ''}<b>${esc(cur.name)}</b><small>${flag(cur.cc)} ${esc(countryName(cur.cc))}</small>`;
+    $('.tv-nm', box).innerHTML = `${cur.logo ? `<img class="tvlg" src="${esc(cur.logo)}" alt="" referrerpolicy="no-referrer">` : ''}<span class="tv-nmt"><b>${esc(cur.name)}</b><small>${g?.now ? esc(g.now[2]) : `${flag(cur.cc)} ${esc(countryName(cur.cc))}`}</small></span>`;
     setIc('[data-tv="fav"]', isFav(cur.id) ? 'star' : 'starb'); $('[data-tv="fav"]', box).classList.toggle('on', isFav(cur.id));
+    $('.tvaud', box).innerHTML = `${logoHtml(cur, 'tvaud-lg')}<b>${esc(cur.name)}</b><span>${g?.now ? esc(g.now[2]) : 'Live'} · listening</span>`;
   }
   const info = $('#tvinfo'); if (!info) return;
   if (!cur) { info.hidden = true; return; }
   info.hidden = false;
-  info.innerHTML = `<div class="tvi-l">${logoHtml(cur, 'tvi-logo')}<div><h2>${esc(cur.name)}</h2><p class="muted">${flag(cur.cc)} ${esc(countryName(cur.cc))} · ${cur.cats.filter(c => c !== 'hot').map(c => esc(CAT_NAME[c] || c)).join(', ')}${cur.q ? ` · ${cur.q}p` : ''}${cur.part ? ' · not 24/7' : ''}</p></div></div>
-    <div class="tvi-r"><button class="btn sec sm" data-tvact="prev">${ic('cl')}Prev</button><button class="btn sec sm" data-tvact="next">Next${ic('cr')}</button><button class="btn sm ${isFav(cur.id) ? '' : 'sec'}" data-tvact="fav">${ic(isFav(cur.id) ? 'star' : 'starb')}${isFav(cur.id) ? 'Favourite' : 'Add to favourites'}</button><button class="btn sec sm" data-tvact="stop">${ic('close')}Stop</button></div>`;
+  const cats = cur.cats.filter(c => c !== 'hot').map(c => esc(CAT_NAME[c] || c)).join(', ');
+  info.innerHTML = `<div class="tvi-top"><div class="tvi-l">${logoHtml(cur, 'tvi-logo')}<div><h2>${esc(cur.name)}</h2><p class="muted">${flag(cur.cc)} ${esc(countryName(cur.cc))} · ${cats}${cur.q ? ` · ${cur.q}p` : ''}${cur.part ? ' · not 24/7' : ''}</p></div></div>
+    <div class="tvi-r"><button class="btn sec sm" data-tvact="prev">${ic('cl')}Prev</button><button class="btn sec sm" data-tvact="next">Next${ic('cr')}</button><button class="btn sm ${isFav(cur.id) ? '' : 'sec'}" data-tvact="fav">${ic(isFav(cur.id) ? 'star' : 'starb')}${isFav(cur.id) ? 'Favourite' : 'Favourite'}</button><button class="btn sec sm" data-tvact="listen">${ic('headph')}${box?.classList.contains('audio') ? 'Show picture' : 'Listen only'}</button><button class="btn sec sm" data-tvact="stop">${ic('close')}Stop</button></div></div>
+    ${g && (g.now || g.later.length) ? `<div class="tvguide">
+      ${g.now ? `<div class="tvg-now">${g.now[5] ? `<img src="${esc(g.now[5])}" alt="" loading="lazy">` : ''}<div><small>ON NOW · ${hhmm(g.now[0])}–${hhmm(g.now[1])} · ${minsLeft(g.now)} min left</small><b>${esc(g.now[2])}</b>${g.now[3] ? `<span>${esc(g.now[3])}</span>` : ''}${g.now[4] ? `<p>${esc(g.now[4])}</p>` : ''}<i class="tvg-bar"><i style="width:${pct(g.now)}%"></i></i></div></div>` : ''}
+      ${g.later.length ? `<div class="tvg-next"><small>UP NEXT</small>${g.later.slice(0, 6).map(p => `<div class="tvg-it"><time>${hhmm(p[0])}</time><span><b>${esc(p[2])}</b>${p[3] ? ` · ${esc(p[3])}` : ''}</span></div>`).join('')}</div>` : ''}
+    </div>` : ''}`;
 }
 export function toggleFav(ch) {
   if (!ch) return;
@@ -351,66 +496,88 @@ export function toggleFav(ch) {
   if (location.hash.startsWith('#/tv')) S.hooks.refresh();   // show / hide the Favourites row and stars
 }
 
-/* ---------- tiles ---------- */
+/* ---------- tiles: 16:9 picture of what's on, logo, now / next ---------- */
 const initials = n => n.replace(/[^A-Za-z0-9 ]/g, '').split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || 'TV';
 const logoHtml = (c, cls = '') => `<div class="tvlogo ${cls}" style="--g:${grad(c.name)}">${c.logo ? `<img class="tvlg" src="${esc(c.logo)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}<span>${esc(initials(c.name))}</span></div>`;
-function tile(c, ctx, i) {
-  const on = cur?.id === c.id;
-  return `<button class="tvt ${on ? 'on' : ''} ${isBad(c.id) ? 'bad' : ''}" data-ch="${esc(c.id)}" data-tctx="${ctx}" data-i="${i}" title="${esc(c.name)}">
-    ${logoHtml(c)}<span class="tvt-live">${on ? '<i class="eq"><b></b><b></b><b></b></i>Watching' : '<i></i>Live'}</span>${isFav(c.id) ? `<span class="tvt-fav">${ic('star')}</span>` : ''}
-    <span class="tvt-n">${esc(c.name)}</span><span class="tvt-s">${flag(c.cc)} ${c.q >= 720 ? 'HD · ' : ''}${works(c.id) ? '<em>Works</em>' : c.geo ? 'May be region-locked' : esc(CAT_NAME[c.cats.find(x => x !== 'hot')] || '')}</span></button>`;
+function tile(c, ctx, i, big) {
+  const on = cur?.id === c.id, g = nowNext(c.id), th = thumbOf(c);
+  const sub = g.now ? esc(g.now[2]) : `${flag(c.cc)} ${esc(CAT_NAME[c.cats.find(x => x !== 'hot')] || 'Live TV')}${c.q >= 720 ? ' · HD' : ''}`;
+  return `<button class="tvt ${big ? 'big' : ''} ${on ? 'on' : ''} ${isBad(c.id) ? 'bad' : ''}" data-ch="${esc(c.id)}" data-tctx="${ctx}" data-i="${i}" title="${esc(c.name)}${g.now ? ' · ' + esc(g.now[2]) : ''}">
+    <div class="tvth ${th ? 'has' : ''}" style="--g:${grad(c.name)}">${th ? `<img class="tvsnap ${th.guide ? 'guide' : ''}" src="${esc(th.src)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}
+      <div class="tvth-lg">${c.logo ? `<img class="tvlg" src="${esc(c.logo)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}<span>${esc(initials(c.name))}</span></div>
+      <span class="tvt-live">${on ? '<i class="eq"><b></b><b></b><b></b></i>Watching' : '<i></i>Live'}</span>${isFav(c.id) ? `<span class="tvt-fav">${ic('star')}</span>` : ''}
+      ${g.now ? `<i class="tvt-pr"><i style="width:${pct(g.now)}%"></i></i>` : ''}</div>
+    <span class="tvt-n">${esc(c.name)}</span><span class="tvt-now">${sub}</span>
+    <span class="tvt-nx">${g.next ? `${hhmm(g.next[0])} · ${esc(g.next[2])}` : works(c.id) ? '<em>● Works for you</em>' : c.geo ? 'May be region-locked' : `${flag(c.cc)} ${esc(countryName(c.cc))}`}</span></button>`;
 }
 function markTiles() { $$('#view .tvt').forEach(t => { const on = cur?.id === t.dataset.ch; t.classList.toggle('on', on); }); }
-// broken logo → keep the initials underneath
-document.addEventListener('error', e => { const t = e.target; if (t.classList?.contains('tvlg')) t.remove(); }, true);
+// broken logo / picture → fall back quietly
+document.addEventListener('error', e => { const t = e.target; if (t.classList?.contains('tvlg')) t.remove(); else if (t.classList?.contains('tvsnap')) { t.closest('.tvth')?.classList.remove('has'); t.remove(); } }, true);
 
 /* ---------- the TV page ---------- */
 const LISTS = {};   // ctx → channel list, for tile clicks and next/prev
-let gridState = null;
+let gridState = null, guideTimer = 0;
 export async function view(el, tokCheck, _arg, params) {
   const c = params.get('c') || '', q = (params.get('q') || '').trim();
   el.innerHTML = `<div class="hello tvh"><h1>Live TV</h1><button class="pill tvpill" data-tvact="country">${ic('globe')}<span>${prefs.cc ? `${flag(prefs.cc)} ${esc(countryName(prefs.cc))}` : 'English · all countries'}</span>${ic('chd')}</button></div>
     <div class="tvslot"></div><div id="tvinfo" class="tvinfo" hidden></div>
-    <form class="tvsearch" id="tvsf"><i>${ic('search')}</i><input id="tvq" type="search" placeholder="Find a channel (BBC, sports, kids…)" value="${esc(q)}" autocomplete="off" enterkeyhint="search"><button type="button" class="ib" data-tvact="settings" title="TV settings">${ic('tune')}</button></form>
-    <div class="chips scrollx tvcats">${[['', 'For you'], ['hot', '🔥 Hot'], ['fav', '★ Favourites'], ...CATS.filter(x => x[0] !== 'hot')].map(([k, n]) => `<a class="chip ${k === c && !q ? 'on' : ''}" href="#/tv${k ? '?c=' + k : ''}">${esc(n)}</a>`).join('')}</div>
+    <form class="tvsearch" id="tvsf"><i>${ic('search')}</i><input id="tvq" type="search" placeholder="Search channels and shows" value="${esc(q)}" autocomplete="off" enterkeyhint="search"><button type="button" class="ib" data-tvact="settings" title="TV settings">${ic('tune')}</button></form>
+    <div class="chips scrollx tvcats">${[['', 'For you'], ['onnow', '📺 On now'], ['hot', '🔥 Hot'], ['fav', '★ Favourites'], ...CATS.filter(x => x[0] !== 'hot')].map(([k, n]) => `<a class="chip ${k === c && !q ? 'on' : ''}" href="#/tv${k ? '?c=' + k : ''}">${esc(n)}</a>`).join('')}</div>
     <div id="tvbody"><div class="tvgrid">${Array.from({ length: 12 }, () => '<div class="tvt sk"></div>').join('')}</div></div>`;
   afterRoute(); paintInfo();
   let list;
-  try { list = await channels(); } catch {
+  try { [list] = await Promise.all([channels(), Promise.race([guide(), new Promise(r => setTimeout(r, 4000))]), snapsReady]); } catch {
     if (!tokCheck()) return;
     $('#tvbody').innerHTML = `<div class="empty">${ic('tv')}<p>Couldn’t load the channel list. Check your connection.</p><button class="btn" data-tvact="reload">${ic('refresh')}Try again</button></div>`; return;
   }
   if (!tokCheck()) return;
+  paintInfo();
   const qi = $('#tvq');
   const draw = () => {
     const f = qi.value.trim().toLowerCase();
-    if (f) return grid(visible(list).filter(x => x.lc.includes(f) || x.cats.some(k => (CAT_NAME[k] || '').toLowerCase().includes(f))).sort(rank), `Results for “${qi.value.trim()}”`, 'tq');
-    if (c) return grid(inCat(c, list), c === 'fav' ? 'Favourites' : CAT_NAME[c] || 'Channels', 'tc', c === 'fav' ? 'Tap ★ on a channel to keep it here.' : '');
-    home(list);
+    if (f) search(list, f, qi.value.trim());
+    else if (c) grid(inCat(c, list), c === 'fav' ? 'Favourites' : c === 'onnow' ? 'On now' : CAT_NAME[c] || 'Channels', 'tc', c === 'fav' ? 'Tap ★ on a channel to keep it here.' : '');
+    else home(list);
+    watchTiles();
   };
   qi.oninput = debounce(() => { if (!qi.isConnected) return;   // typed just before leaving the page
-    history.replaceState(null, '', `#/tv${qi.value.trim() ? '?q=' + encodeURIComponent(qi.value.trim()) : c ? '?c=' + c : ''}`); $$('.tvcats .chip').forEach(x => x.classList.toggle('on', !qi.value.trim() && x.getAttribute('href') === `#/tv${c ? '?c=' + c : ''}`)); draw(); }, 140);
+    history.replaceState(null, '', `#/tv${qi.value.trim() ? '?q=' + encodeURIComponent(qi.value.trim()) : c ? '?c=' + c : ''}`); $$('.tvcats .chip').forEach(x => x.classList.toggle('on', !qi.value.trim() && x.getAttribute('href') === `#/tv${c ? '?c=' + c : ''}`)); draw(); }, 160);
   $('#tvsf').onsubmit = e => { e.preventDefault(); qi.blur(); };
   draw();
   $('.tvcats .chip.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  // keep "on now" fresh: progress bars every minute, a redraw when a show ends
+  clearInterval(guideTimer);
+  let shown = JSON.stringify($$('#view .tvt-now').map(x => x.textContent).slice(0, 40));
+  guideTimer = setInterval(() => {
+    if (!tokCheck() || !$('#tvbody')) return clearInterval(guideTimer);
+    paintInfo();
+    if (document.hidden || qi.value.trim()) return;
+    const was = shown; draw(); shown = JSON.stringify($$('#view .tvt-now').map(x => x.textContent).slice(0, 40));
+    if (was === shown) return;
+  }, 60e3);
+}
+function rowHtml(ctx, title, l, seeAll, big) {
+  if (!l.length) return '';
+  LISTS[ctx] = l;
+  return `<section class="tvrow ${big ? 'big' : ''}"><h2>${title}${seeAll ? ` <a href="#/tv?c=${seeAll}">See all</a>` : ''}</h2><div class="tvcar">${l.slice(0, big ? 12 : 16).map((x, i) => tile(x, ctx, i, big)).join('')}</div></section>`;
 }
 function home(list) {
-  const rows = [];
-  const add = (ctx, title, l, all) => { if (l.length) { LISTS[ctx] = l; rows.push(`<section class="tvrow"><h2>${title}${all ? ` <a href="#/tv?c=${all}">See all</a>` : ''}</h2><div class="tvcar">${l.slice(0, 18).map((x, i) => tile(x, ctx, i)).join('')}</div></section>`); } };
-  add('trec', 'Continue watching', inCat('recent', list));
-  add('tfav', '★ Your favourites', inCat('fav', list), 'fav');
-  add('thot', '🔥 Hot channels', inCat('hot', list), 'hot');
-  for (const k of HOME_ROWS) add('tr' + k, esc(CAT_NAME[k]), inCat(k, list), k);
   const n = visible(list).length;
-  $('#tvbody').innerHTML = rows.join('') + `<p class="muted tvfoot">${n.toLocaleString()} English channels${prefs.cc ? ` from ${esc(countryName(prefs.cc))}` : ' from around the world'} · free streams from the public iptv-org list. Some may be offline or region-locked; Wave skips those for you.</p>`;
+  $('#tvbody').innerHTML =
+    rowHtml('trec', 'Continue watching', inCat('recent', list)) +
+    rowHtml('tnow', '📺 On now', uniq(inCat('onnow', list)), 'onnow', true) +
+    rowHtml('tfav', '★ Your favourites', inCat('fav', list), 'fav') +
+    rowHtml('thot', '🔥 Hot channels', inCat('hot', list), 'hot') +
+    HOME_ROWS.map(k => rowHtml('tr' + k, esc(CAT_NAME[k]), uniq(inCat(k, list)), k)).join('') +
+    `<p class="muted tvfoot">${n.toLocaleString()} English-only channels${prefs.cc ? ` from ${esc(countryName(prefs.cc))}` : ' from around the world'} · free streams from the public iptv-org list, guide from free XMLTV sources. Some channels may be offline or region-locked; Wave skips those for you.</p>`;
   S.hooks.reveal?.($('#tvbody'));
 }
-function grid(l, title, ctx, emptyText) {
+function grid(l, title, ctx, emptyText, into = '#tvbody') {
   LISTS[ctx] = l; gridState = { l, ctx, n: 0 };
-  $('#tvbody').innerHTML = `<h2 class="tvgh">${esc(title)} <span class="muted">${l.length.toLocaleString()}</span>${l.length ? ` <a href="#" data-tvact="playall" data-ctx="${ctx}">${ic('play')}Watch</a>` : ''}</h2>${l.length ? '<div class="tvgrid" id="tvg"></div><div id="tvmore"></div>' : `<div class="empty">${ic('tv')}<p>${esc(emptyText || 'No channels match. Try another word, category or country.')}</p></div>`}`;
+  $(into).innerHTML = `<h2 class="tvgh">${esc(title)} <span class="muted">${l.length.toLocaleString()}</span>${l.length ? ` <a href="#" data-tvact="playall" data-ctx="${ctx}">${ic('play')}Watch</a>` : ''}</h2>${l.length ? '<div class="tvgrid" id="tvg"></div><div id="tvmore"></div>' : `<div class="empty">${ic('tv')}<p>${esc(emptyText || 'No channels match. Try another word, category or country.')}</p></div>`}`;
   if (!l.length) return;
   more();
-  const io = new IntersectionObserver(es => { if (es[0].isIntersecting) more(); }, { root: $('#view'), rootMargin: '600px' });
+  const io = new IntersectionObserver(es => { if (es[0].isIntersecting) { more(); watchTiles(); } }, { root: $('#view'), rootMargin: '600px' });
   io.observe($('#tvmore'));
 }
 function more() {   // show the grid 48 tiles at a time
@@ -419,16 +586,41 @@ function more() {   // show the grid 48 tiles at a time
   box2.insertAdjacentHTML('beforeend', g.l.slice(g.n, end).map((x, i) => tile(x, g.ctx, g.n + i)).join(''));
   g.n = end;
 }
+/** Search channels (name, network, country, category) and shows in the guide (title, episode, description). */
+const SHOWS = [];
+function search(list, f, raw) {
+  const words = f.split(/\s+/).filter(Boolean), hit = s => words.every(w => s.includes(w));
+  const t = nowS(); SHOWS.length = 0;
+  for (const c of visible(list)) {
+    for (const p of epg[c.id] || []) {
+      if (p[1] <= t || generic(c, p)) continue;
+      if (hit(`${p[2]} ${p[3]} ${p[4]}`.toLowerCase())) SHOWS.push({ c, p, on: p[0] <= t });
+    }
+  }
+  SHOWS.sort((a, b) => (b.on - a.on) || a.p[0] - b.p[0] || rank(a.c, b.c));
+  const chans = visible(list).filter(x => hit(x.lc + ' ' + x.cats.map(k => (CAT_NAME[k] || '').toLowerCase()).join(' '))).sort(rank);
+  const shows = SHOWS.slice(0, 40);
+  $('#tvbody').innerHTML = `${shows.length ? `<h2 class="tvgh">Shows <span class="muted">${SHOWS.length}</span></h2><div class="tvshows">${shows.map((s, i) => `<button class="tvshow ${s.on ? 'on' : ''}" data-show="${i}">
+      <div class="tvsh-im" style="--g:${grad(s.c.name)}">${s.p[5] ? `<img src="${esc(s.p[5])}" alt="" loading="lazy" referrerpolicy="no-referrer">` : logoHtml(s.c)}</div>
+      <div class="tvsh-tx"><small>${s.on ? `<em>ON NOW</em> · ${minsLeft(s.p)} min left` : `${new Date(s.p[0] * 1000).toDateString() === new Date().toDateString() ? 'Today' : 'Tomorrow'} ${hhmm(s.p[0])}`} · ${esc(s.c.name)}</small><b>${esc(s.p[2])}</b>${s.p[3] ? `<span>${esc(s.p[3])}</span>` : ''}${s.on ? `<i class="tvg-bar"><i style="width:${pct(s.p)}%"></i></i>` : ''}</div>
+      <span class="tvsh-go">${s.on ? ic('play') : ic('tv')}</span></button>`).join('')}</div>` : ''}
+    <div id="tvchres"></div>`;
+  if (chans.length || !shows.length) grid(chans, `Channels matching “${raw}”`, 'tq', shows.length ? '' : 'No channels or shows match. Try another word.', '#tvchres');
+  LISTS.tshow = shows.map(s => s.c);
+}
 
 /* ---------- clicks on the TV page ---------- */
 document.addEventListener('click', e => {
   const t = e.target.closest('.tvt[data-ch]');
+  const sh = e.target.closest('.tvshow[data-show]');
+  if (sh) { const s = SHOWS[+sh.dataset.show]; if (s) { start(s.c, LISTS.tshow); if (!s.on) toast(`“${s.p[2]}” starts at ${hhmm(s.p[0])} on ${s.c.name}`); $('#view').scrollTo({ top: 0, behavior: 'smooth' }); } return; }
   if (t) { const l = LISTS[t.dataset.tctx] || []; const ch = l[+t.dataset.i] || byId(t.dataset.ch); if (ch) { start(ch, l); $('#view').scrollTo({ top: 0, behavior: 'smooth' }); } return; }
   const a = e.target.closest('[data-tvact]'); if (!a) return;
   e.preventDefault();
   const k = a.dataset.tvact;
   if (k === 'prev') step(-1); else if (k === 'next') step(1); else if (k === 'stop') stop();
   else if (k === 'fav') toggleFav(cur);
+  else if (k === 'listen') toggleListen();
   else if (k === 'country') countryDialog();
   else if (k === 'settings') settingsMenu(a);
   else if (k === 'reload') { all = null; S.hooks.refresh(); }
@@ -461,6 +653,7 @@ function settingsMenu(anchor) {
     tg('bad', 'Hide channels that didn’t load today'),
     tg('auto', 'Skip to the next channel when one fails'),
     { icon: 'hd', label: `Quality: ${{ auto: 'Auto', saver: 'Data saver', best: 'Best' }[prefs.q]}`, fn: () => qualityMenu(anchor) },
+    { icon: 'image', label: `Live previews: ${{ wifi: 'Wi-Fi only', always: 'Always', off: 'Off' }[prefs.thumbs]}`, fn: () => openMenu(anchor, [['wifi', 'On Wi-Fi only (recommended)'], ['always', 'Always (uses mobile data)'], ['off', 'Off']].map(([k, n]) => ({ label: n, cur: prefs.thumbs === k, fn: () => { prefs.thumbs = k; saveP(); toast(`Live previews: ${n}`); if (k !== 'off') pumpPeek(); } })), { title: 'Live previews', sub: 'A quick muted look at channels without a guide picture' }) },
     { icon: 'refresh', label: 'Give failed channels another try', fn: () => { health = {}; LS.set('tvh', health); toast('All channels will be tried again'); S.hooks.refresh(); } },
     { icon: 'globe', label: 'Choose country…', fn: countryDialog },
   ], { title: 'TV settings', sub: 'Live TV' });
@@ -477,6 +670,7 @@ export function key(e, k) {
   else if (k === 'm') video.muted = !video.muted;
   else if (k === 'x') stop();
   else if (k === 'h') toggleFav(cur);
+  else if (k === 'l') toggleListen();
   else return false;
   pokeOv(); return true;
 }

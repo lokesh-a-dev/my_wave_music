@@ -1,0 +1,36 @@
+# Rebuilds the English TV channel list and the TV guide (data/tv.json, data/epg.json) every 3 hours,
+# then publishes the site to GitHub Pages. Settings → Pages → Source must be "GitHub Actions".
+name: TV guide + deploy
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 */3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build TV list and guide
+        continue-on-error: true   # if a source is down, the committed snapshot in data/ is used
+        run: python3 tools/build_tv.py
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deployment
+        uses: actions/deploy-pages@v4
