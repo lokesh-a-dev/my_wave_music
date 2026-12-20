@@ -33,7 +33,7 @@ export const Views = {
     mix().forEach(([l]) => (groups[l] = [{ id: 'hl' + l, lang: l, title: `${LANGS[l]} hits`, load: () => { const x = langSearch(l); return searchTracks(x.q, { ...x.opt, safe: true }).then(r => r.tracks); } }]));
     (S.prefs.artists || []).forEach((a, i) => {
       const l = artistLang(a);
-      groups[l]?.push({ id: 'ha' + i, title: `${a} hits`, load: () => searchTracks(`${a} hit songs`, { ...langOpt(l), order: 'viewCount', safe: true }).then(r => r.tracks) });
+      groups[l]?.push({ id: 'ha' + i, title: `${a} hits`, load: () => searchTracks(`${a} hit songs`, { ...langOpt(l), safe: true }).then(r => r.tracks) });
     });
     const slots = [...weave(groups, 6), { id: 'htr', title: 'Trending now', min: 6, load: () => trending('10') }];
     const langNames = mixLabel() || 'All languages';
