@@ -25,6 +25,20 @@ export const sleepAtEnd = () => sleepEnd;
 const videoView = () => !!S.cur && vidOn;
 export const curTime = () => (ytReady && loaded ? yt.getCurrentTime() : resumeAt);
 
+/* ---------- silent audio loop that owns the notification ----------
+   The song itself plays inside YouTube's iframe, so Android builds the lock-screen / notification player from YouTube's own
+   session (title + play/pause only). A page that plays media itself owns the session instead, so our Previous / Next buttons,
+   title and artwork show. This 1-second silent WAV loops only while a song plays. */
+const silent = (() => {
+  const n = 8000, b = new Uint8Array(44 + n).fill(0x80), v = new DataView(b.buffer), w = (o, t) => { for (let i = 0; i < t.length; i++) b[o + i] = t.charCodeAt(i); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true);
+  const a = new Audio(URL.createObjectURL(new Blob([b], { type: 'audio/wav' }))); a.loop = true; a.setAttribute('playsinline', ''); return a;
+})();
+window.__keep = silent;
+const keepPlay = () => { try { silent.play().catch(() => {}); } catch { /* blocked until a tap */ } };
+const keepStop = () => { try { silent.pause(); } catch { /* ignore */ } };
+
 /* ---------- YouTube IFrame API ---------- */
 const tag = document.createElement('script'); tag.src = 'https://www.youtube.com/iframe_api'; document.head.appendChild(tag);
 window.onYouTubeIframeAPIReady = () => {
@@ -38,6 +52,7 @@ window.onYouTubeIframeAPIReady = () => {
         if (st === P.PLAYING && userPaused && S.hooks.tvActive?.()) { yt.pauseVideo(); return; }   // TV took over while this was loading: stay paused
         if (st === P.PLAYING) { ytFails = 0; sysPaused = false; S.hooks.ytPlaying?.(); }   // a song started → live TV stops
         playing = st === P.PLAYING; document.body.classList.toggle('playing', playing);
+        if (playing) keepPlay(); else if (st === P.PAUSED) keepStop();
         $$('.js-play').forEach(b => { setIc(b, playing ? 'pause' : 'play'); b.classList.toggle('loading', st === P.BUFFERING); });
         if (st === P.PLAYING && S.cur && !S.cur.dur) S.cur.dur = Math.round(yt.getDuration());
         if (st === P.PLAYING) tick(true);
@@ -85,6 +100,7 @@ function loadCurrent(start = 0) {
 /* ---------- transport ---------- */
 export function play(i) {
   if (i < 0 || i >= S.queue.length) return;
+  keepPlay();   // inside the tap that started the song, so the browser allows it
   S.hooks.ytStarting?.();   // one thing at a time: live TV stops before the song starts
   S.idx = i; S.cur = S.queue[i]; loaded = false; resumeAt = 0; userPaused = false; vidOn = !!S.cur.v;
   S.history = [S.cur, ...S.history.filter(h => h.id !== S.cur.id)].slice(0, 80);
@@ -105,6 +121,7 @@ export function resync() { if (S.cur) syncUI(); }
 export function playFrom(list, i) { S.queue = list.map(t => ({ ...t })); play(i); }
 export function toggle() {
   if (!S.cur) return toast('Search for a song and press play');
+  keepPlay();
   if (!loaded) { S.hooks.ytStarting?.(); userPaused = false; return loadCurrent(resumeAt); }
   if (!ytReady) return;
   const st = yt.getPlayerState();   // pausing also works while the track is still buffering
@@ -393,6 +410,7 @@ export function toggleVideoView(quiet) {
 
 /** Close the player completely (✕ on the mini video / player bar). Undo brings it back where it was. */
 export function stopPlayer() {
+  keepStop();
   if (!S.cur) return;
   const snap = { queue: S.queue, idx: S.idx, t: curTime(), vid: vidOn, wasPlaying: playing };
   userPaused = true; if (ytReady) yt.stopVideo();
