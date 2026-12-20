@@ -35,6 +35,7 @@ window.onYouTubeIframeAPIReady = () => {
       onReady: () => { ytReady = true; window.__yt = yt; yt.setVolume(vol); if (muted) yt.mute(); setTimeout(fitVideo, 300); if (pendingLoad) { pendingLoad(); pendingLoad = null; } },
       onStateChange: e => {
         const st = e.data, P = YT.PlayerState;
+        if (st === P.PLAYING && userPaused && S.hooks.tvActive?.()) { yt.pauseVideo(); return; }   // TV took over while this was loading: stay paused
         if (st === P.PLAYING) { ytFails = 0; sysPaused = false; S.hooks.ytPlaying?.(); }   // a song started → live TV stops
         playing = st === P.PLAYING; document.body.classList.toggle('playing', playing);
         $$('.js-play').forEach(b => { setIc(b, playing ? 'pause' : 'play'); b.classList.toggle('loading', st === P.BUFFERING); });
@@ -79,6 +80,7 @@ function loadCurrent(start = 0) {
 /* ---------- transport ---------- */
 export function play(i) {
   if (i < 0 || i >= S.queue.length) return;
+  S.hooks.ytStarting?.();   // one thing at a time: live TV stops before the song starts
   S.idx = i; S.cur = S.queue[i]; loaded = false; resumeAt = 0; userPaused = false; vidOn = !!S.cur.v;
   S.history = [S.cur, ...S.history.filter(h => h.id !== S.cur.id)].slice(0, 80);
   const p = S.plays[S.cur.id] || { n: 0 }; S.plays[S.cur.id] = { n: p.n + 1, t: S.cur, at: Date.now() };
@@ -89,17 +91,20 @@ export function play(i) {
   const nx = S.queue[i + 1]; if (nx) { const im = new Image(); im.src = thumb(nx.id, 'hqdefault'); }   // next artwork ready before it's needed
 }
 /** Live TV started: pause the song/video (as if you pressed pause). */
-export function pauseForTV() { if (ytReady && loaded && playing) { userPaused = true; yt.pauseVideo(); } }
+export function pauseForTV() {   // also while the song is still loading / buffering
+  userPaused = true; sysPaused = false;
+  if (ytReady) { try { const st = yt.getPlayerState(); if (playing || st === YT.PlayerState.PLAYING || st === YT.PlayerState.BUFFERING || st === -1 || st === 5) yt.pauseVideo(); } catch { /* player not ready */ } }
+}
 /** Put the song back on the lock screen after TV stops. */
 export function resync() { if (S.cur) syncUI(); }
 export function playFrom(list, i) { S.queue = list.map(t => ({ ...t })); play(i); }
 export function toggle() {
   if (!S.cur) return toast('Search for a song and press play');
-  if (!loaded) { userPaused = false; return loadCurrent(resumeAt); }
+  if (!loaded) { S.hooks.ytStarting?.(); userPaused = false; return loadCurrent(resumeAt); }
   if (!ytReady) return;
   const st = yt.getPlayerState();   // pausing also works while the track is still buffering
   if (st === YT.PlayerState.PLAYING || st === YT.PlayerState.BUFFERING) { userPaused = true; yt.pauseVideo(); }
-  else { userPaused = false; yt.playVideo(); }
+  else { S.hooks.ytStarting?.(); userPaused = false; yt.playVideo(); }
 }
 export async function next(auto, skipAuto) {
   if (!S.queue.length) return;

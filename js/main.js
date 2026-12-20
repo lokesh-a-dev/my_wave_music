@@ -77,7 +77,7 @@ function route(refresh) {
 }
 addEventListener('hashchange', () => route());
 Object.assign(S.hooks, {
-  pauseYT: P.pauseForTV, tvStopped: P.resync, ytPlaying: () => TV.active() && TV.stop(),
+  pauseYT: P.pauseForTV, tvStopped: P.resync, ytPlaying: () => TV.active() && TV.stop(), ytStarting: () => TV.active() && TV.stop(), tvActive: () => TV.active(),
   refresh: () => route(true), side: renderSide, marked: markCurrent, toastErr: e => toast(errMsg(e)), importFile: f => Lib.importData(f),
   reveal, segInd, closeNP: P.closeNP, menu: openMenu, errText: e => errMsg(e),
 });
