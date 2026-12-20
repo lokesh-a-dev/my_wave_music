@@ -351,6 +351,7 @@ async function watchPl(el, tok, id) {
 const D = `id idMal title{romaji english native} synonyms description coverImage{extraLarge large color} bannerImage format status episodes duration season seasonYear startDate{year month day} averageScore popularity genres isAdult source studios(isMain:true){nodes{name}} trailer{id site} nextAiringEpisode{episode airingAt} externalLinks{site type url color} streamingEpisodes{title thumbnail}
   relations{edges{relationType node{id type format title{romaji english} coverImage{large color} seasonYear episodes status averageScore}}}
   recommendations(perPage:12,sort:RATING_DESC){nodes{mediaRecommendation{id title{romaji english} coverImage{large color} format averageScore seasonYear episodes isAdult}}}`;
+const FREE_SITES = [['Crunchyroll', 'https://www.crunchyroll.com/search?q={q}', '#f47521'], ['Tubi', 'https://tubitv.com/search/{q}', '#fa4b2a'], ['RetroCrush', 'https://www.retrocrush.tv/search?q={q}', '#e11d48'], ['Pluto TV', 'https://pluto.tv/en/search/details?query={q}', '#7c3aed']];
 let cur = null;   // the show on screen: { m, seasons, ver, cands, eps, ... }
 
 async function detail(el, tok, id, params) {
@@ -375,6 +376,7 @@ async function detail(el, tok, id, params) {
       </div></div>
     <div id="aseas" class="aseas"></div>
     <section class="asec"><div class="ash"><h2>Episodes</h2><div class="avers" id="avers"></div></div><div id="asrc" class="asrcbar"></div><div id="aranges" class="chips scrollx"></div><div id="aeps" class="aeps">${skel()}</div></section>
+    <section class="asec"><div class="ash"><h2>Find it free (legal, with ads)</h2></div><div class="alinks">${FREE_SITES.map(([n, u, c]) => `<a class="alink" target="_blank" rel="noopener noreferrer" href="${esc(u.replace('{q}', encodeURIComponent(nm(m))))}" style="--lc:${c}">${esc(n)}<i>${ic('open')}</i></a>`).join('')}</div><p class="afoot">Opens that service's search for this title. Availability depends on your country.</p></section>
     ${links.length ? `<section class="asec"><div class="ash"><h2>Also on official services</h2></div><div class="alinks">${links.map(l => `<a class="alink" target="_blank" rel="noopener noreferrer" href="${esc(l.url)}" style="--lc:${esc(l.color || '#888')}">${esc(l.site)}<i>${ic('open')}</i></a>`).join('')}</div><p class="afoot">These need their own account or subscription in some regions.</p></section>` : ''}
     <section class="asec"><div class="ash"><h2>About</h2></div><p class="asyn" id="asyn">${clean(m.description) || 'No description yet.'}</p></section>
     ${row('Related', rel)}${row('You may also like', recs)}</div>`;
