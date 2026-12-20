@@ -255,7 +255,9 @@ function syncUI(changed) {
   if ('mediaSession' in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({ title: c.title, artist: c.artist, album: c.v ? 'Wave · Videos' : 'Wave', artwork: [{ src: thumb(c.id, 'mqdefault'), sizes: '320x180', type: 'image/jpeg' }, { src: thumb(c.id, 'hqdefault'), sizes: '480x360', type: 'image/jpeg' }] });
     const H = [['play', () => { userPaused = false; ytReady && loaded ? yt.playVideo() : toggle(); }], ['pause', () => { userPaused = true; ytReady && yt.pauseVideo(); }],
-      ['nexttrack', () => next(false)], ['previoustrack', prev], ['seekforward', () => seekBy(10)], ['seekbackward', () => seekBy(-10)],
+      ['nexttrack', () => next(false)], ['previoustrack', prev],
+      /* no seekforward / seekbackward: Android would show those ±10 s buttons in place of Previous / Next (the bar still scrubs via seekto) */
+      ['seekforward', null], ['seekbackward', null],
       ['seekto', d => ytReady && loaded && yt.seekTo(d.seekTime, true)], ['stop', () => { userPaused = true; ytReady && yt.pauseVideo(); }]];
     for (const [a, f] of H) { try { navigator.mediaSession.setActionHandler(a, f); } catch { /* unsupported action */ } }
   }
