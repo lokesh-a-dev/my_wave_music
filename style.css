@@ -830,3 +830,25 @@ body.vfull{overflow:hidden}
  .tvrow h2{font-size:18px}
  .tvslot.on{box-shadow:0 8px 18px -12px #000}
 }
+/* Movies tab */
+.mvh{align-items:flex-end}.mvh p{margin-top:2px;font-size:14px}
+.mvsec{margin-bottom:22px}
+.mvrow .tvt{width:230px}
+.tvt.mv.fresh .tvt-live{background:var(--acc);color:#000}.tvt.mv.fresh .tvt-live>i{background:#000}
+.tvt.mv.up .tvt-live{background:#000c}.tvt.mv.up .tvt-live .ic{width:12px;height:12px}
+.tvt.mv.up .tvth::before{content:'';position:absolute;inset:0;background:#0004;z-index:1}
+.tvt.mv.rem{box-shadow:inset 0 0 0 2px #facc15}
+.mv-bell{position:absolute;top:6px;right:7px;z-index:2;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:#facc15;color:#000}.mv-bell .ic{width:15px;height:15px}
+.chip .cnt{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--acc);color:#000;font-size:11px}
+/* captions */
+.tvbox [data-tv=cc].on{background:var(--acc);color:#000}
+.tvbox [data-tv=cc].none:not(.on){opacity:.55}
+#tvv::cue{background:rgba(0,0,0,.78);color:#fff;font-size:clamp(14px,2.6vw,26px);line-height:1.3;font-family:system-ui,sans-serif}
+#tvmini .tvbox [data-tv=cc]{display:none}
+@media(max-width:860px){
+ #tabs a{padding:6px 2px;font-size:10.5px;min-width:0}
+ #tabs a span{white-space:nowrap}
+ .mvrow .tvt{width:172px}
+ .mvh{flex-direction:column;align-items:flex-start;gap:8px}
+ .mvh p{font-size:13px}
+}

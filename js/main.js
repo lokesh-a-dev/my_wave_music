@@ -12,6 +12,7 @@ import Sync from './sync.js';
 import { LANGS, mix } from './lang.js';
 import * as TV from './tv.js';
 Views.tv = TV.view;
+Views.movies = TV.moviesView;
 
 if (motionOn) document.body.classList.add('mo');
 
@@ -60,7 +61,7 @@ function route(refresh) {
   const tok = ++routeTok, el = $('#view'), top = el.scrollTop;
   closeMenu(); closeModal(); S.LISTS = {};
   TV.beforeRoute();   // live TV keeps playing in the mini player while the page changes
-  if (name === 'tv') setMode('tv');
+  if (name === 'tv' || name === 'movies') setMode('tv');
   else if (VIDEO_ROUTES.includes(name) || (name === 'search' && params.get('f') === 'videos') || (name === 'history' && params.get('k') === 'videos') || (name === 'ytpl' && params.get('v') === '1')) setMode('videos');
   else if (['home', 'liked', 'playlist'].includes(name) || (name === 'search' && params.get('f') && params.get('f') !== 'videos') || name === 'history') setMode('songs');
   const group = { liked: 'library', likedv: 'library', later: 'library', playlist: 'library', history: 'library', ytpl: 'library' }[name] || name;

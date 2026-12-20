@@ -19,6 +19,10 @@ Object.assign(ICON, {
   star: 'M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z',
   starb: 'M22 9.24l-7.19-.62L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.63-7.03L22 9.24zM12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04 4.38.38-3.32 2.88 1 4.28L12 15.4z',
   hd: 'M19 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-8 12H9.5v-2h-2v2H6V9h1.5v2.5h2V9H11v6zm2-6h4c.55 0 1 .45 1 1v4c0 .55-.45 1-1 1h-4V9zm1.5 4.5h2v-3h-2v3z',
+  movie: 'M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z',
+  bell: 'M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z',
+  sort: 'M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2z',
+  cc: 'M19 4H5a2 2 0 00-2 2v12a2 2 0 002 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-8 7H9.5v-.5h-2v3h2V13H11v1c0 .55-.45 1-1 1H7c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1zm7 0h-1.5v-.5h-2v3h2V13H18v1c0 .55-.45 1-1 1h-3c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1z',
   image: 'M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z',
   expand: 'M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z',
 });
@@ -295,7 +299,7 @@ function buildBox() {
       <div class="tv-top"><span class="live"><i></i>LIVE</span><span class="tv-nm"></span><button class="ib" data-tv="close" title="Close TV (X)">${ic('close')}</button></div>
       <div class="tv-mid"><button class="ib" data-tv="prev" title="Previous channel (↑)">${ic('cl')}</button><button class="ib tv-pp" data-tv="toggle" title="Play / pause (Space)">${ic('pause')}</button><button class="ib" data-tv="next" title="Next channel (↓)">${ic('cr')}</button></div>
       <div class="tv-bot"><button class="ib" data-tv="mute" title="Mute (M)">${ic('vol')}</button><input type="range" class="tv-vol" min="0" max="100" value="${LS.get('tvvol', 100)}" aria-label="Volume"><span class="grow"></span>
-        <button class="ib" data-tv="listen" title="Listen only (L)">${ic('headph')}</button><button class="ib" data-tv="fav" title="Favourite">${ic('starb')}</button><button class="ib" data-tv="quality" title="Quality">${ic('hd')}</button><button class="ib" data-tv="pip" title="Picture in picture">${ic('pip')}</button><button class="ib" data-tv="expand" title="Open TV">${ic('expand')}</button><button class="ib" data-tv="fs" title="Full screen (F)">${ic('fs')}</button></div>
+        <button class="ib" data-tv="listen" title="Listen only (L)">${ic('headph')}</button><button class="ib" data-tv="fav" title="Favourite">${ic('starb')}</button><button class="ib" data-tv="cc" title="Captions (C)">${ic('cc')}</button><button class="ib" data-tv="quality" title="Quality">${ic('hd')}</button><button class="ib" data-tv="pip" title="Picture in picture">${ic('pip')}</button><button class="ib" data-tv="expand" title="Open TV">${ic('expand')}</button><button class="ib" data-tv="fs" title="Full screen (F)">${ic('fs')}</button></div>
     </div>`;
   video = $('video', box);
   video.volume = LS.get('tvvol', 100) / 100;
@@ -315,6 +319,7 @@ function buildBox() {
   });
   video.addEventListener('pause', () => { setPP(); if (!userPaused && document.hidden && Date.now() - hiddenAt < 3000 && cur) setTimeout(() => { if (!userPaused && cur) video.play().catch(() => {}); }, 300); });
   video.addEventListener('play', setPP);
+  video.textTracks.addEventListener?.('addtrack', () => setTimeout(applyCaptions, 50));
   video.addEventListener('volumechange', () => { setIc('[data-tv="mute"]', video.muted || !video.volume ? 'mute' : 'vol'); });
   video.addEventListener('error', () => { if (cur && !hls) failStream('The stream stopped.'); });
   box.addEventListener('click', onBoxClick);
@@ -344,6 +349,24 @@ function onBoxClick(e) {
   else if (a === 'expand') location.hash = '#/tv';
   else if (a === 'quality') qualityMenu(b);
   else if (a === 'listen') toggleListen();
+  else if (a === 'cc') toggleCaptions();
+}
+/* ---------- captions: the closed captions inside the stream (CEA-608/708) or its subtitle tracks ---------- */
+const capTracks = () => (video ? [...video.textTracks].filter(t => t.kind === 'captions' || t.kind === 'subtitles') : []);
+function applyCaptions() {
+  if (!video) return;
+  const ts = capTracks(), pick = ts.find(t => /^en|english/i.test(t.language || t.label)) || ts[0];
+  ts.forEach(t => { t.mode = prefs.cap && t === pick ? 'showing' : 'disabled'; });
+  if (hls?.subtitleTracks?.length) {
+    const i = hls.subtitleTracks.findIndex(t => /^en/i.test(t.lang || '') || /english/i.test(t.name || ''));
+    hls.subtitleTrack = prefs.cap ? Math.max(0, i) : -1; hls.subtitleDisplay = !!prefs.cap;
+  }
+  const b = box && $('[data-tv="cc"]', box); if (b) { b.classList.toggle('on', !!prefs.cap); b.classList.toggle('none', !ts.length && !hls?.subtitleTracks?.length); }
+}
+export function toggleCaptions() {
+  prefs.cap = !prefs.cap; saveP(); applyCaptions();
+  const has = capTracks().length || hls?.subtitleTracks?.length;
+  toast(prefs.cap ? (has ? 'Captions on' : 'Captions on: this channel isn’t sending any right now, they’ll show when it does') : 'Captions off');
 }
 /** Listen only: hide the picture and drop to the lowest quality (saves data and battery, e.g. with the screen off). */
 let listening = false;
@@ -385,7 +408,8 @@ export async function start(ch, list, si = 0, retry = false) {
   if (Hls?.isSupported()) {
     hls = new Hls({ enableWorker: true, lowLatencyMode: false, capLevelToPlayerSize: true, maxBufferLength: 24, backBufferLength: 20,
       manifestLoadingMaxRetry: 1, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3, startLevel: -1 });
-    hls.on(Hls.Events.MANIFEST_PARSED, () => { if (my !== tok) return; applyQuality(); video.play().catch(autoplayBlocked); });
+    hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, applyCaptions);
+    hls.on(Hls.Events.MANIFEST_PARSED, () => { if (my !== tok) return; applyQuality(); applyCaptions(); video.play().catch(autoplayBlocked); });
     hls.on(Hls.Events.ERROR, (_e, d) => {
       if (my !== tok || !d.fatal) return;
       if (d.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered) { recovered = true; hls.recoverMediaError(); return; }
@@ -571,7 +595,7 @@ export async function view(el, tokCheck, _arg, params) {
   const draw = () => {
     const f = qi.value.trim().toLowerCase();
     if (f) search(list, f, qi.value.trim());
-    else if (c === 'movies') movies(list);
+    else if (c === 'movies') { location.replace('#/movies'); return; }
     else if (c) grid(inCat(c, list), c === 'fav' ? 'Favourites' : c === 'onnow' ? 'On now' : CAT_NAME[c] || 'Channels', 'tc', c === 'fav' ? 'Tap ★ on a channel to keep it here.' : '');
     else home(list);
     watchTiles();
@@ -609,40 +633,137 @@ function home(list) {
     `<p class="muted tvfoot">${n.toLocaleString()} English-only channels${prefs.cc ? ` from ${esc(countryName(prefs.cc))}` : ' from around the world'} · free streams from the public iptv-org list, guide from free XMLTV sources. Some channels may be offline or region-locked; Wave skips those for you.</p>`;
   S.hooks.reveal?.($('#tvbody'));
 }
-/* ---------- movies: what's playing now on the movie channels, what starts soon, every movie channel ---------- */
+/* ---------- Movies: every movie on the free movie channels, now and later today ----------
+   Its own tab (#/movies). Tap a movie that's on → its channel plays at the top of the page.
+   Tap one that's coming up → remind me / watch the channel now / more from this channel. */
+const MV_TABS = [['', 'All'], ['now', '▶ Playing now'], ['fresh', '✨ Just started'], ['soon', '⏰ Next hour'], ['later', '🕘 Later today'], ['rem', '🔔 Reminders'], ['ch', '📺 Channels']];
+const MV_SORT = { left: 'Most time left', fresh: 'Just started', ending: 'Ending soon', az: 'A–Z' };
+let reminders = LS.get('mvrem', []);   // [{ id, t, title, ch }]
+const remKey = (id, t) => `${id}@${t}`;
+const hasRem = (id, t) => reminders.some(r => remKey(r.id, r.t) === remKey(id, t));
+
 function movieList(list) {
-  const t = nowS(), now = [], soon = [];
+  const t = nowS(), now = [], soon = [], later = [];
   for (const c of inCat('movies', list)) {
     const g = nowNext(c.id);
-    if (g.now) now.push({ c, p: g.now, on: true });
-    for (const p of g.later) if (p[0] - t < 3 * 3600) soon.push({ c, p, on: false });
+    if (g.now) now.push({ c, p: g.now, on: true, nx: g.next });
+    for (const p of g.later) (p[0] - t < 3600 ? soon : later).push({ c, p, on: false });
   }
   now.sort((a, b) => (works(b.c.id) - works(a.c.id)) || (!!b.p[5] - !!a.p[5]) || (b.p[1] - a.p[1]));   // most time left first
-  soon.sort((a, b) => a.p[0] - b.p[0]);
-  return { now, soon };
+  soon.sort((a, b) => a.p[0] - b.p[0]); later.sort((a, b) => a.p[0] - b.p[0]);
+  return { now, soon, later, upcoming: [...soon, ...later] };
 }
+const startedMins = p => Math.max(0, Math.round((nowS() - p[0]) / 60));
+const startsIn = p => { const m = Math.max(0, Math.round((p[0] - nowS()) / 60)); return m < 1 ? 'starting now' : m < 60 ? `in ${m} min` : `at ${hhmm(p[0])}`; };
+const runtime = p => { const m = Math.round((p[1] - p[0]) / 60); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60 ? (m % 60) + 'm' : ''}`.trim() : `${m}m`; };
+const year = p => (`${p[3]} ${p[4]}`.match(/\((19|20)\d\d\)/) || [''])[0].replace(/[()]/g, '');
+
 function movieCard(m, ctx, i) {
-  const { c, p, on } = m;
-  return `<button class="tvt mv" data-ch="${esc(c.id)}" data-tctx="${ctx}" data-i="${i}" title="${esc(p[2])} · ${esc(c.name)}">
+  const { c, p, on } = m, fresh = on && startedMins(p) <= 20, ending = on && minsLeft(p) <= 10, rem = !on && hasRem(c.id, p[0]);
+  const badge = on ? (fresh ? `<i></i>Started ${startedMins(p)} min ago` : ending ? '<i></i>Ending soon' : `<i></i>${minsLeft(p)} min left`) : `${ic('timer')}${startsIn(p)}`;
+  const sub = on ? (m.nx ? `Next: ${esc(m.nx[2])} · ${hhmm(m.nx[0])}` : esc(p[3] || p[4] || '')) : `${hhmm(p[0])}–${hhmm(p[1])} · ${runtime(p)}${year(p) ? ' · ' + year(p) : ''}`;
+  return `<button class="tvt mv ${on ? '' : 'up'} ${fresh ? 'fresh' : ''} ${rem ? 'rem' : ''} ${cur?.id === c.id ? 'on' : ''}" data-ch="${esc(c.id)}" data-tctx="${ctx}" data-i="${i}" ${on ? '' : `data-up="${p[0]}"`} title="${esc(p[2])} · ${esc(c.name)}">
     <div class="tvth ${p[5] ? 'has' : ''}" style="--g:${grad(p[2])}">${p[5] ? `<img class="tvsnap guide" src="${esc(p[5])}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}
       <div class="tvth-lg">${c.logo ? `<img class="tvlg" src="${esc(c.logo)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}<span>${esc(initials(c.name))}</span></div>
-      <span class="tvt-live">${on ? `<i></i>${minsLeft(p)} min left` : `Starts ${hhmm(p[0])}`}</span>${on ? `<i class="tvt-pr"><i style="width:${pct(p)}%"></i></i>` : ''}</div>
-    <span class="tvt-n">${esc(p[2])}</span><span class="tvt-now">${esc(p[3] || p[4] || '')}</span><span class="tvt-nx">${esc(c.name)}</span></button>`;
+      <span class="tvt-live">${badge}</span>${rem ? `<span class="mv-bell">${ic('bell')}</span>` : ''}${on ? `<i class="tvt-pr"><i style="width:${pct(p)}%"></i></i>` : ''}</div>
+    <span class="tvt-n">${esc(p[2])}</span><span class="tvt-now">${sub}</span><span class="tvt-nx">${esc(c.name)}</span></button>`;
 }
 function movieRow(list) {
   const { now } = movieList(list); if (!now.length) return '';
   LISTS.tmv = now.map(m => m.c);
-  return `<section class="tvrow big"><h2>🎬 Movies on now <a href="#/tv?c=movies">See all</a></h2><div class="tvcar">${now.slice(0, 14).map((m, i) => movieCard(m, 'tmv', i)).join('')}</div></section>`;
+  return `<section class="tvrow big"><h2>🎬 Movies on now <a href="#/movies">See all</a></h2><div class="tvcar">${now.slice(0, 14).map((m, i) => movieCard(m, 'tmv', i)).join('')}</div></section>`;
 }
-function movies(list) {
-  const { now, soon } = movieList(list), chans = inCat('movies', list);
-  LISTS.tmvn = now.map(m => m.c); LISTS.tmvs = soon.map(m => m.c);
-  $('#tvbody').innerHTML = `${now.length ? `<h2 class="tvgh">🎬 Playing now <span class="muted">${now.length}</span></h2><div class="tvgrid mvgrid">${now.map((m, i) => movieCard(m, 'tmvn', i)).join('')}</div>` : ''}
-    ${soon.length ? `<h2 class="tvgh">⏰ Starting soon</h2><div class="tvcar mvsoon">${soon.slice(0, 30).map((m, i) => movieCard(m, 'tmvs', i)).join('')}</div>` : ''}
-    <div id="tvmvch"></div>`;
-  grid(chans, 'All movie channels', 'tc', 'No movie channels match your filters.', '#tvmvch');
+
+/** The Movies tab. */
+let mvTimer = 0;
+export async function moviesView(el, tokCheck, _arg, params) {
+  const tab = params.get('t') || '', q = (params.get('q') || '').trim();
+  el.innerHTML = `<div class="hello tvh mvh"><div><h1>Movies</h1><p class="muted">Free movies on live TV · now and later today</p></div><button class="pill tvpill" data-tvact="country">${ic('globe')}<span>${prefs.cc ? `${flag(prefs.cc)} ${esc(countryName(prefs.cc))}` : 'All countries'}</span>${ic('chd')}</button></div>
+    <div class="tvslot"></div><div id="tvinfo" class="tvinfo" hidden></div>
+    <form class="tvsearch" id="mvsf"><i>${ic('search')}</i><input id="mvq" type="search" placeholder="Search movies" value="${esc(q)}" autocomplete="off" enterkeyhint="search"><button type="button" class="ib" data-tvact="mvsort" title="Sort">${ic('sort')}</button></form>
+    <div class="chips scrollx tvcats">${MV_TABS.map(([k, n]) => `<a class="chip ${k === tab ? 'on' : ''}" href="#/movies${k ? '?t=' + k : ''}">${esc(n)}${k === 'rem' && reminders.length ? ` <b class="cnt">${reminders.length}</b>` : ''}</a>`).join('')}</div>
+    <div id="tvbody"><div class="tvgrid mvgrid">${Array.from({ length: 8 }, () => '<div class="tvt sk"></div>').join('')}</div></div>`;
+  afterRoute(); paintInfo();
+  let list;
+  try { [list] = await Promise.all([channels(), guide(), snapsReady]); } catch {
+    if (!tokCheck()) return;
+    $('#tvbody').innerHTML = `<div class="empty">${ic('tv')}<p>Couldn’t load the movie list. Check your connection.</p><button class="btn" data-tvact="reload">${ic('refresh')}Try again</button></div>`; return;
+  }
+  if (!tokCheck()) return;
+  paintInfo();
+  const qi = $('#mvq');
+  const draw = () => { drawMovies(list, tab, qi.value.trim().toLowerCase()); watchTiles(); };
+  qi.oninput = debounce(() => { if (!qi.isConnected) return; draw(); }, 150);
+  $('#mvsf').onsubmit = e => { e.preventDefault(); qi.blur(); };
+  draw();
+  $('.tvcats .chip.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  clearInterval(mvTimer);
+  mvTimer = setInterval(() => { if (!tokCheck() || !$('#mvq')) return clearInterval(mvTimer); paintInfo(); if (!document.hidden && !qi.value.trim()) draw(); }, 60e3);
+}
+function drawMovies(list, tab, f) {
+  const all = movieList(list), words = f.split(/\s+/).filter(Boolean);
+  const hit = m => !words.length || words.every(w => `${m.p[2]} ${m.p[3]} ${m.p[4]} ${m.c.name}`.toLowerCase().includes(w));
+  const sortBy = prefs.mvsort || 'left';
+  const sorted = l => [...l].sort({ left: (a, b) => b.p[1] - a.p[1], fresh: (a, b) => b.p[0] - a.p[0], ending: (a, b) => a.p[1] - b.p[1], az: (a, b) => a.p[2].localeCompare(b.p[2]) }[sortBy]);
+  const now = sorted(all.now.filter(hit)), fresh = now.filter(m => startedMins(m.p) <= 20).sort((a, b) => b.p[0] - a.p[0]);
+  const soon = all.soon.filter(hit), later = all.later.filter(hit);
+  const rems = reminders.map(r => all.upcoming.find(m => m.c.id === r.id && m.p[0] === r.t) || all.now.find(m => m.c.id === r.id && m.p[0] === r.t)).filter(Boolean);
+  const sec = (ctx, title, l, how = 'grid', more = '') => {
+    if (!l.length) return '';
+    LISTS[ctx] = l.map(m => m.c); MV[ctx] = l;
+    return `<section class="mvsec"><h2 class="tvgh">${title} <span class="muted">${l.length}</span>${more}</h2><div class="${how === 'row' ? 'tvcar mvrow' : 'tvgrid mvgrid'}">${l.map((m, i) => movieCard(m, ctx, i)).join('')}</div></section>`;
+  };
+  const byHour = l => { const g = new Map(); for (const m of l) { const h = new Date(m.p[0] * 1000); h.setMinutes(0, 0, 0); const k = h.getTime(); g.has(k) || g.set(k, []); g.get(k).push(m); } return [...g]; };
+  let html = '';
+  if (tab === 'now') html = sec('mvnow', `▶ Playing now · ${MV_SORT[sortBy]}`, now);
+  else if (tab === 'fresh') html = sec('mvfresh', '✨ Just started (last 20 min)', fresh);
+  else if (tab === 'soon') html = sec('mvsoon', '⏰ Starting in the next hour', soon);
+  else if (tab === 'later') html = byHour(later).map(([h, l], i) => sec('mvl' + i, `🕘 ${hhmm(h / 1000)}`, l, 'row')).join('');
+  else if (tab === 'rem') html = sec('mvrem', '🔔 Your reminders', rems) || `<div class="empty">${ic('bell')}<p>No reminders yet. Tap a movie that’s coming up and choose “Remind me”: Wave tells you when it starts (while Wave is open).</p></div>`;
+  else if (tab === 'ch') { $('#tvbody').innerHTML = '<div id="tvmvch"></div>'; grid(inCat('movies', list).filter(c => !words.length || words.every(w => c.lc.includes(w))), 'Movie channels', 'tc', 'No movie channels match.', '#tvmvch'); return; }
+  else html = sec('mvfresh', '✨ Just started', fresh, 'row') + sec('mvnow', '▶ Playing now', now, 'grid', ` <a href="#/movies?t=now">Sort &amp; see all</a>`) + sec('mvsoon', '⏰ Starting in the next hour', soon, 'row') + byHour(later).map(([h, l], i) => sec('mvl' + i, `🕘 From ${hhmm(h / 1000)}`, l, 'row')).join('');
+  $('#tvbody').innerHTML = html || `<div class="empty">${ic('tv')}<p>${words.length ? 'No movies match. Try another word.' : 'No movie listings right now. Try the Channels tab.'}</p></div>`;
+  if (!tab) $('#tvbody').insertAdjacentHTML('beforeend', `<p class="muted tvfoot">${all.now.length} movies playing now, ${all.upcoming.length} more later today, on ${inCat('movies', list).length} free movie channels. Listings from free TV guides; channels that don’t play in your country are hidden.</p>`);
   S.hooks.reveal?.($('#tvbody'));
 }
+const MV = {};   // ctx → movies, for the upcoming-movie menu
+
+function upcomingMenu(t) {
+  const m = (MV[t.dataset.tctx] || [])[+t.dataset.i]; if (!m) return;
+  const { c, p } = m, on = hasRem(c.id, p[0]);
+  openMenu(t, [
+    { icon: 'bell', label: on ? 'Cancel reminder' : `Remind me when it starts (${hhmm(p[0])})`, fn: () => toggleReminder(c, p) },
+    { icon: 'play', label: `Watch ${c.name} now`, fn: () => { start(c, LISTS[t.dataset.tctx]); $('#view').scrollTo({ top: 0, behavior: 'smooth' }); } },
+    { icon: 'tv', label: 'Everything on this channel', fn: () => { location.hash = `#/tv?q=${encodeURIComponent(c.name)}`; } },
+  ], { title: p[2], sub: `${hhmm(p[0])}–${hhmm(p[1])} · ${runtime(p)} · ${c.name}${p[4] ? ' — ' + p[4] : ''}`, art: p[5] || c.logo });
+}
+function toggleReminder(c, p) {
+  if (hasRem(c.id, p[0])) { reminders = reminders.filter(r => remKey(r.id, r.t) !== remKey(c.id, p[0])); toast('Reminder cancelled'); }
+  else {
+    reminders = [...reminders, { id: c.id, t: p[0], title: p[2], ch: c.name }].sort((a, b) => a.t - b.t);
+    toast(`I’ll remind you at ${hhmm(p[0])} (keep Wave open)`);
+    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+  }
+  LS.set('mvrem', reminders); S.hooks.refresh?.();
+}
+// every 20 s: a movie you asked about is starting → a notification + a "Watch" button
+setInterval(() => {
+  const t = nowS(); let changed = false;
+  for (const r of reminders) {
+    if (r.done || r.t - t > 45) continue;
+    r.done = true; changed = true;
+    if (t - r.t > 30 * 60) continue;   // long gone (the app was closed)
+    const watch = () => { const c = byId(r.id); if (c) { location.hash = '#/movies'; setTimeout(() => start(c, inCat('movies')), 300); } };
+    toast(`🎬 “${r.title}” is starting on ${r.ch}`, { label: 'Watch', fn: watch });
+    try { if (Notification.permission === 'granted' && document.hidden) { const n = new Notification(`${r.title} is starting`, { body: `On ${r.ch} · tap to watch`, tag: remKey(r.id, r.t), icon: 'icon.svg' }); n.onclick = () => { focus(); watch(); n.close(); }; } } catch { /* no notifications here */ }
+  }
+  const keep = reminders.filter(r => r.t > t - 3 * 3600);
+  if (changed || keep.length !== reminders.length) { reminders = keep; LS.set('mvrem', reminders); }
+}, 20e3);
+function mvSortMenu(anchor) {
+  openMenu(anchor, Object.entries(MV_SORT).map(([k, n]) => ({ label: n, cur: (prefs.mvsort || 'left') === k, fn: () => { prefs.mvsort = k; saveP(); S.hooks.refresh(); } })), { title: 'Sort movies playing now' });
+}
+
 function grid(l, title, ctx, emptyText, into = '#tvbody') {
   LISTS[ctx] = l; gridState = { l, ctx, n: 0 };
   $(into).innerHTML = `<h2 class="tvgh">${esc(title)} <span class="muted">${l.length.toLocaleString()}</span>${l.length ? ` <a href="#" data-tvact="playall" data-ctx="${ctx}">${ic('play')}Watch</a>` : ''}</h2>${l.length ? '<div class="tvgrid" id="tvg"></div><div id="tvmore"></div>' : `<div class="empty">${ic('tv')}<p>${esc(emptyText || 'No channels match. Try another word, category or country.')}</p></div>`}`;
@@ -685,7 +806,7 @@ document.addEventListener('click', e => {
   const t = e.target.closest('.tvt[data-ch]');
   const sh = e.target.closest('.tvshow[data-show]');
   if (sh) { const s = SHOWS[+sh.dataset.show]; if (s) { start(s.c, LISTS.tshow); if (!s.on) toast(`“${s.p[2]}” starts at ${hhmm(s.p[0])} on ${s.c.name}`); $('#view').scrollTo({ top: 0, behavior: 'smooth' }); } return; }
-  if (t?.classList.contains('mv') && t.dataset.tctx === 'tmvs') toast(`${t.querySelector('.tvt-n').textContent} · ${t.querySelector('.tvt-live').textContent.toLowerCase()} on ${t.querySelector('.tvt-nx').textContent}`);
+  if (t?.classList.contains('up')) { upcomingMenu(t); return; }
   if (t) { const l = LISTS[t.dataset.tctx] || []; const ch = l[+t.dataset.i] || byId(t.dataset.ch); if (ch) { start(ch, l); $('#view').scrollTo({ top: 0, behavior: 'smooth' }); } return; }
   const a = e.target.closest('[data-tvact]'); if (!a) return;
   e.preventDefault();
@@ -697,6 +818,7 @@ document.addEventListener('click', e => {
   else if (k === 'settings') settingsMenu(a);
   else if (k === 'reload') { all = null; S.hooks.refresh(); }
   else if (k === 'clearrecent') clearRecent();
+  else if (k === 'mvsort') mvSortMenu(a);
   else if (k === 'playall') { const l = LISTS[a.dataset.ctx]; if (l?.length) { start(l[0], l); $('#view').scrollTo({ top: 0, behavior: 'smooth' }); } }
 });
 document.addEventListener('contextmenu', e => {
@@ -751,6 +873,7 @@ export function key(e, k) {
   else if (k === 'x') stop();
   else if (k === 'h') toggleFav(cur);
   else if (k === 'l') toggleListen();
+  else if (k === 'c') toggleCaptions();
   else return false;
   pokeOv(); return true;
 }
