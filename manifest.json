@@ -1,0 +1,21 @@
+{
+  "name": "Wave · Songs & Videos",
+  "short_name": "Wave",
+  "description": "Listen to songs and watch videos from YouTube, with playlists, lyrics and a sleep timer.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#08080c",
+  "theme_color": "#09090d",
+  "categories": ["music", "entertainment"],
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Songs", "url": "./index.html#/home" },
+    { "name": "Videos", "url": "./index.html#/videos" },
+    { "name": "Search", "url": "./index.html#/search" },
+    { "name": "Liked Songs", "url": "./index.html#/liked" }
+  ]
+}

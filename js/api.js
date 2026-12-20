@@ -1,0 +1,146 @@
+/* YouTube Data API v3 wrapper with caching (keeps free quota usage low) */
+import { LS, dec, thumb } from './util.js';
+import { CFG, REGION } from './state.js';
+
+/* Cache: kept in memory and mirrored to localStorage. Searches live 24 h, charts 3 h.
+   The same request made twice at once shares one network call, and if YouTube fails (offline / quota used up)
+   an older copy is shown instead of an error. */
+const KEY = 'ycache3', MAX = 90;
+const mem = LS.get(KEY, {});
+const ttlOf = k => (k.startsWith('t|') ? 3 : 24) * 3600e3;
+const inflight = new Map();
+let saveT = 0;
+const save = () => { clearTimeout(saveT); saveT = setTimeout(() => {
+  const ks = Object.keys(mem);
+  if (ks.length > MAX) ks.sort((a, b) => mem[a].t - mem[b].t).slice(0, ks.length - MAX).forEach(x => delete mem[x]);
+  LS.set(KEY, mem);
+}, 300); };
+async function cached(k, fn) {
+  const e = mem[k];
+  if (e && Date.now() - e.t < ttlOf(k)) return e.v;
+  if (inflight.has(k)) return inflight.get(k);
+  const job = fn().then(v => { mem[k] = { t: Date.now(), v }; save(); return v; })
+    .catch(err => { if (e && /QUOTA|OFFLINE/.test(err.message)) return e.v; throw err; })
+    .finally(() => inflight.delete(k));
+  inflight.set(k, job); return job;
+}
+
+async function api(ep, params) {
+  if (!CFG.ytKey) throw new Error('NOKEY');
+  let r;
+  try { r = await fetch(`https://www.googleapis.com/youtube/v3/${ep}?` + new URLSearchParams({ ...params, key: CFG.ytKey })); }
+  catch { throw new Error('OFFLINE'); }
+  const j = await r.json().catch(() => ({}));
+  if (j.error) {
+    const reason = j.error.errors?.[0]?.reason || '';
+    if (/quota|rateLimit/i.test(reason)) throw new Error('QUOTA');
+    if (/key/i.test(j.error.message || '')) throw new Error('BADKEY');
+    throw new Error(j.error.message || 'YouTube error');
+  }
+  return j;
+}
+export const errMsg = e => ({
+  NOKEY: 'No YouTube API key found in config.js.',
+  QUOTA: 'Today’s free YouTube quota is used up (it resets daily, midnight Pacific time). Songs you already searched still work.',
+  BADKEY: 'The YouTube API key was rejected. Check config.js.',
+  OFFLINE: 'You look offline. Check your connection.',
+}[e.message] || e.message);
+
+const parseDur = iso => { const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(iso || ''); return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0; };
+const cleanTitle = t => {
+  const d = dec(t);
+  const x = d.replace(/\s*[\(\[][^\)\]]*(official|lyric|video|audio|visuali[sz]er|full song|hd|4k|mv)[^\)\]]*[\)\]]/ig, '')
+    .replace(/#[\p{L}\p{N}_]+/gu, '')                                         // hashtags
+    .replace(/\b(full\s*(song|video)|video\s*song|music\s*video|lyrical(\s*video)?|with\s*lyrics|\d+k\s*\/\s*\d+k|8k|4k|official)\b/gi, '')   // upload junk
+    .replace(/["“”]/g, '')
+    .replace(/\s*[-–|:]\s*(official\s*)?(full\s*)?(video\s*song|lyric(al)?\s*video|music\s*video|audio\s*song|video|audio|lyrics?)\s*$/i, '')
+    .split('|').map(x => x.trim()).find(x => x.length > 1) ?? '';   // first real part of "A | B | C"
+  const y = x.replace(/^\s*[-–:]\s*|\s*[-–:]\s*$/g, '').replace(/\s{2,}/g, ' ').trim();
+  return y || d.replace(/#/g, '').trim();
+};
+const cleanArtist = a => dec(a).replace(/\s*-\s*Topic$/i, '').replace(/VEVO$/i, '').trim();
+const mk = (id, sn, d = {}, video) => {
+  const t = { id, title: video ? dec(sn.title) : cleanTitle(sn.title), artist: cleanArtist(sn.videoOwnerChannelTitle || sn.channelTitle || ''), art: thumb(id), dur: d.dur || 0 };
+  if (video) Object.assign(t, { v: 1, views: d.views || 0, at: sn.publishedAt || '' });
+  return t;
+};
+
+async function details(ids) {
+  const out = {};
+  for (let i = 0; i < ids.length; i += 50) {
+    const j = await api('videos', { part: 'contentDetails,status,statistics', id: ids.slice(i, i + 50).join(','), fields: 'items(id,contentDetails(duration,contentRating/ytRating),status(embeddable,privacyStatus),statistics/viewCount)' });
+    for (const v of j.items || []) out[v.id] = { dur: parseDur(v.contentDetails?.duration), views: +(v.statistics?.viewCount || 0), ok: v.status?.embeddable !== false && v.status?.privacyStatus !== 'private' && v.contentDetails?.contentRating?.ytRating !== 'ytAgeRestricted' };
+  }
+  return out;
+}
+
+/** Search YouTube. kind 'songs' = music category, song-length only; kind 'videos' = any video.
+ *  Only embeddable results are returned, so everything plays inside the app. */
+export async function searchTracks(q, { token = '', songs = true, rel = '', region = REGION, order = '', recent = 0, safe = false } = {}) {
+  return cached(`s|${q.toLowerCase().trim()}|${songs}|${token}|${region}|${rel}|${order}|${recent}|${safe}`, async () => {
+  const p = { part: 'snippet', type: 'video', maxResults: 30, q, videoEmbeddable: 'true', videoSyndicated: 'true', regionCode: region,
+    fields: 'nextPageToken,items(id/videoId,snippet(title,channelTitle,publishedAt))' };
+  if (songs) p.videoCategoryId = '10';
+  if (token) p.pageToken = token;
+  if (rel) p.relevanceLanguage = rel;
+  if (safe) p.safeSearch = 'strict';
+  if (order) p.order = order;
+  if (recent) p.publishedAfter = new Date(Date.now() - recent * 864e5).toISOString().slice(0, 10) + 'T00:00:00Z';   // day-rounded so the cache key stays stable
+  const j = await api('search', p);
+  const ids = (j.items || []).map(i => i.id.videoId).filter(Boolean), d = await details(ids);
+  let tracks = (j.items || []).filter(i => i.id.videoId && d[i.id.videoId]?.ok).map(i => mk(i.id.videoId, i.snippet, d[i.id.videoId], !songs));
+  if (songs) tracks = tracks.filter(t => !t.dur || (t.dur >= 40 && t.dur <= 720));
+  else tracks = tracks.filter(t => !t.dur || t.dur >= 61);   // skip Shorts
+  return { tracks, next: j.nextPageToken || '' };
+  });
+}
+
+/** Most-popular chart for a category (1 quota unit). Category 10 = music → songs; others → videos. */
+export async function trending(cat = '10', video = cat !== '10') {
+  return cached(`t|${cat}|${video}|${REGION}`, async () => {
+  const p = { part: 'snippet,contentDetails,status,statistics', chart: 'mostPopular', regionCode: REGION, maxResults: 40,
+    fields: 'items(id,snippet(title,channelTitle,publishedAt),contentDetails(duration,contentRating/ytRating),status/embeddable,statistics/viewCount)' };
+  if (cat) p.videoCategoryId = cat;
+  const j = await api('videos', p);
+  const tracks = (j.items || []).filter(v => v.status?.embeddable !== false && v.contentDetails?.contentRating?.ytRating !== 'ytAgeRestricted')
+    .map(v => mk(v.id, v.snippet, { dur: parseDur(v.contentDetails?.duration), views: +(v.statistics?.viewCount || 0) }, video))
+    .filter(t => !video || !t.dur || t.dur >= 61);
+  return tracks;
+  });
+}
+
+export async function searchPlaylists(q, { rel = '', safe = false, region = REGION } = {}) {
+  return cached(`p|${q.toLowerCase().trim()}|${rel}|${safe}|${region}`, async () => {
+  const j = await api('search', { part: 'snippet', type: 'playlist', maxResults: 25, q, regionCode: region, ...(rel && { relevanceLanguage: rel }), ...(safe && { safeSearch: 'strict' }) });
+  const res = (j.items || []).map(i => ({ id: i.id.playlistId, title: dec(i.snippet.title), by: cleanArtist(i.snippet.channelTitle), art: i.snippet.thumbnails?.medium?.url || '' }));
+  return res;
+  });
+}
+
+/** Up to 200 songs of a YouTube playlist. */
+export async function playlistTracks(id, video = false, pages = 4) {
+  return cached(`pl|${id}|${video}|${pages}`, async () => {
+  const ids = [], sn = {}; let tok = '';
+  for (let n = 0; n < pages; n++) {
+    const j = await api('playlistItems', { part: 'snippet,contentDetails', playlistId: id, maxResults: 50, ...(tok && { pageToken: tok }) });
+    for (const i of j.items || []) { const v = i.contentDetails?.videoId; if (v) { ids.push(v); sn[v] = i.snippet; } }
+    tok = j.nextPageToken; if (!tok) break;
+  }
+  const d = await details(ids);
+  const tracks = ids.filter(v => d[v]?.ok && sn[v].title !== 'Private video' && sn[v].title !== 'Deleted video').map(v => mk(v, sn[v], d[v], video));
+  return tracks;
+  });
+}
+
+/** Free YouTube search suggestions (JSONP, costs no quota). */
+export function suggest(q) {
+  return new Promise(res => {
+    const cb = 'sg' + Math.random().toString(36).slice(2), s = document.createElement('script');
+    const done = v => { delete window[cb]; s.remove(); res(v); };
+    window[cb] = d => done((d?.[1] || []).map(x => x[0]).slice(0, 7));
+    s.src = `https://suggestqueries-clients6.youtube.com/complete/search?client=youtube&ds=yt&q=${encodeURIComponent(q)}&callback=${cb}`;
+    s.onerror = () => done([]);
+    setTimeout(() => window[cb] && done([]), 2500);
+    document.head.appendChild(s);
+  });
+}

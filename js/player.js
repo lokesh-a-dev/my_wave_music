@@ -1,0 +1,455 @@
+/* YouTube player, queue, background playback, full-screen "Now playing", synced lyrics.
+   Songs play in audio view (big artwork, the video is hidden behind the player bar at low resolution → less data).
+   Videos play in video view (corner mini player + big video in the full-screen player). */
+import { $, $$, setIc, esc, fmt, hue, LS, thumb, buzz } from './util.js';
+import { S, persist } from './state.js';
+import { toast } from './ui.js';
+import { searchTracks } from './api.js';
+import { row, markCurrent, refreshLikes } from './render.js';
+import { animate, artColour, applyColour, press } from './fx.js';
+import { keep } from './lang.js';
+
+let yt = null, ytReady = false, pendingLoad = null;
+let playing = false, loaded = false, resumeAt = 0, dragging = false, ytFails = 0;
+let shuffleOn = false, repeatMode = 0, speed = 1, vol = LS.get('vol', 80), muted = false;
+let sleepTimer = null, sleepAt = 0, sleepEnd = false;
+let npOpen = false, npTab = 'next', vidOn = false;   // vidOn: show the picture (on for videos, off for songs)
+let userPaused = false, hiddenAt = 0, wasPlayingAtHide = false, sysPaused = false, bgTries = 0;
+const lyricsCache = {};
+
+export const isNPOpen = () => npOpen;
+export const getSpeed = () => speed;
+export const isPlaying = () => playing;
+export const sleepLeft = () => (sleepAt ? Math.max(0, Math.ceil((sleepAt - Date.now()) / 60000)) : 0);
+export const sleepAtEnd = () => sleepEnd;
+const videoView = () => !!S.cur && vidOn;
+export const curTime = () => (ytReady && loaded ? yt.getCurrentTime() : resumeAt);
+
+/* ---------- YouTube IFrame API ---------- */
+const tag = document.createElement('script'); tag.src = 'https://www.youtube.com/iframe_api'; document.head.appendChild(tag);
+window.onYouTubeIframeAPIReady = () => {
+  yt = new YT.Player('ytbox', {
+    width: '100%', height: '100%',
+    playerVars: { playsinline: 1, controls: 0, rel: 0, iv_load_policy: 3, disablekb: 1, fs: 0, origin: location.origin },
+    events: {
+      onReady: () => { ytReady = true; window.__yt = yt; yt.setVolume(vol); if (muted) yt.mute(); setTimeout(fitVideo, 300); if (pendingLoad) { pendingLoad(); pendingLoad = null; } },
+      onStateChange: e => {
+        const st = e.data, P = YT.PlayerState;
+        if (st === P.PLAYING) { ytFails = 0; sysPaused = false; }
+        playing = st === P.PLAYING; document.body.classList.toggle('playing', playing);
+        $$('.js-play').forEach(b => { setIc(b, playing ? 'pause' : 'play'); b.classList.toggle('loading', st === P.BUFFERING); });
+        if (st === P.PLAYING && S.cur && !S.cur.dur) S.cur.dur = Math.round(yt.getDuration());
+        if (st === P.PLAYING) tick(true);
+        if (st === P.ENDED) onEnded();
+        if (st === P.PAUSED) onPausedBySystem();
+        if ('mediaSession' in navigator) navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
+      },
+      onError: () => {
+        ytFails++;
+        if (ytFails <= 3) { toast('Can’t play this one here, skipping'); next(true, true); }
+        else { ytFails = 0; toast('Several tracks failed. Try another search.'); }
+      },
+    },
+  });
+};
+
+/* ---------- background playback ----------
+   Phones pause web video when the screen turns off. Browsers with a background-play setting (e.g. Brave) keep going;
+   elsewhere we try to resume right after the system pause, and again when you come back. */
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); wasPlayingAtHide = playing; bgTries = 0; return; }
+  if (sysPaused && S.prefs.bg && ytReady && !userPaused) { sysPaused = false; yt.playVideo(); }
+});
+function onPausedBySystem() {
+  if (userPaused || !S.prefs.bg || !wasPlayingAtHide) return;
+  if (!document.hidden || Date.now() - hiddenAt > 2500 || bgTries >= 4) return;   // a later pause = you pressed pause on the lock screen
+  sysPaused = true; bgTries++;
+  setTimeout(() => { if (!userPaused && ytReady) yt.playVideo(); }, 200 + bgTries * 300);
+}
+
+function onEnded() {
+  if (sleepEnd) { sleepEnd = false; userPaused = true; $$('.js-sleep').forEach(b => b.classList.remove('on-dot')); toast('Sleep timer: stopped'); return; }
+  next(true);
+}
+function loadCurrent(start = 0) {
+  const go = () => { yt.loadVideoById({ videoId: S.cur.id, startSeconds: start, suggestedQuality: videoView() ? 'default' : 'small' }); loaded = true; yt.setPlaybackRate(speed); };
+  if (ytReady) go(); else pendingLoad = go;
+}
+
+/* ---------- transport ---------- */
+export function play(i) {
+  if (i < 0 || i >= S.queue.length) return;
+  S.idx = i; S.cur = S.queue[i]; loaded = false; resumeAt = 0; userPaused = false; vidOn = !!S.cur.v;
+  S.history = [S.cur, ...S.history.filter(h => h.id !== S.cur.id)].slice(0, 80);
+  const p = S.plays[S.cur.id] || { n: 0 }; S.plays[S.cur.id] = { n: p.n + 1, t: S.cur, at: Date.now() };
+  const ks = Object.keys(S.plays); if (ks.length > 300) ks.sort((a, b) => S.plays[a].n - S.plays[b].n).slice(0, ks.length - 300).forEach(k => delete S.plays[k]);
+  persist(true);
+  syncUI(true); loadCurrent(0); placeVideo(); markCurrent(); saveLast();
+  if (npOpen) renderNPPanel();
+  const nx = S.queue[i + 1]; if (nx) { const im = new Image(); im.src = thumb(nx.id, 'hqdefault'); }   // next artwork ready before it's needed
+}
+export function playFrom(list, i) { S.queue = list.map(t => ({ ...t })); play(i); }
+export function toggle() {
+  if (!S.cur) return toast('Search for a song and press play');
+  if (!loaded) { userPaused = false; return loadCurrent(resumeAt); }
+  if (!ytReady) return;
+  const st = yt.getPlayerState();   // pausing also works while the track is still buffering
+  if (st === YT.PlayerState.PLAYING || st === YT.PlayerState.BUFFERING) { userPaused = true; yt.pauseVideo(); }
+  else { userPaused = false; yt.playVideo(); }
+}
+export async function next(auto, skipAuto) {
+  if (!S.queue.length) return;
+  if (auto && !skipAuto && repeatMode === 2) return play(S.idx);
+  let n;
+  if (shuffleOn && S.queue.length > 1) { do n = Math.floor(Math.random() * S.queue.length); while (n === S.idx); } else n = S.idx + 1;
+  if (n >= S.queue.length) {
+    if (repeatMode === 1 || !auto) n = 0;
+    else if (S.prefs.autoplay && await autoRadio()) n = S.idx + 1;
+    else { playing = false; document.body.classList.remove('playing'); return; }
+  }
+  play(n);
+}
+export function prev() {
+  if (!ytReady || !S.cur) return;
+  if (loaded && yt.getCurrentTime() > 4) return yt.seekTo(0, true);
+  play(S.idx > 0 ? S.idx - 1 : S.queue.length - 1);
+}
+/** When the queue ends, keep going with more from the same artist / channel. */
+async function autoRadio() {
+  if (!S.cur) return false;
+  try {
+    const v = !!S.cur.v;
+    const { tracks } = await searchTracks(v ? S.cur.artist : `${S.cur.artist} songs`, { songs: !v });
+    const seen = new Set([...S.queue.map(t => t.id), ...S.history.slice(0, 30).map(t => t.id)]);
+    const add = keep(tracks).filter(t => !seen.has(t.id)).slice(0, 12);
+    if (!add.length) return false;
+    S.queue.push(...add); toast(`Autoplay: more from ${S.cur.artist}`); if (npOpen) renderNPPanel(); return true;
+  } catch { return false; }
+}
+export function toggleShuffle() { shuffleOn = !shuffleOn; $$('.js-shuf').forEach(b => b.classList.toggle('on', shuffleOn)); toast(shuffleOn ? 'Shuffle on' : 'Shuffle off'); }
+export function forceShuffle() { shuffleOn = true; $$('.js-shuf').forEach(b => b.classList.add('on')); }
+export function cycleRepeat() {
+  repeatMode = (repeatMode + 1) % 3;
+  $$('.js-rep').forEach(b => { b.classList.toggle('on', repeatMode > 0); setIc(b, repeatMode === 2 ? 'repeat1' : 'repeat'); });
+  toast(['Repeat off', 'Repeat all', 'Repeat one'][repeatMode]);
+}
+export function seekBy(sec, hint) {
+  if (!S.cur) return;
+  if (!ytReady || !loaded) { resumeAt = Math.max(0, resumeAt + sec); return; }
+  const d = yt.getDuration() || S.cur.dur || 0, to = Math.max(0, Math.min(d ? d - 0.5 : Infinity, yt.getCurrentTime() + sec));
+  yt.seekTo(to, true); tick(true);
+  if (hint !== false) osd(sec);
+}
+/** Big "+10s" bubble; repeated presses add up (+20s, +30s…). */
+let osdSum = 0, osdT = 0;
+function osd(sec) {
+  const el = $('#osd'); if (!el) return;
+  osdSum = (Math.sign(osdSum) === Math.sign(sec) ? osdSum : 0) + sec;
+  el.textContent = (osdSum > 0 ? '+' : '−') + Math.abs(osdSum) + 's';
+  el.className = ''; void el.offsetWidth; el.className = 'show ' + (osdSum > 0 ? 'r' : 'l');
+  clearTimeout(osdT); osdT = setTimeout(() => { el.className = ''; osdSum = 0; }, 800);
+}
+/** Jump to a fraction of the track (keys 0–9). */
+export function seekPct(f) {
+  if (!S.cur) return; const d = (ytReady && yt.getDuration()) || S.cur.dur || 0; if (!d) return;
+  if (!loaded) { resumeAt = d * f; return loadCurrent(resumeAt); }
+  yt.seekTo(d * f, true); tick(true);
+}
+export function setSpeed(v) { speed = v; if (ytReady) yt.setPlaybackRate(v); $$('.js-speed').forEach(b => b.classList.toggle('on-dot', v !== 1)); toast('Speed ' + v + 'x'); }
+
+/* ---------- sleep timer (fades out over the last 20 s) ---------- */
+export function setSleep(min) {
+  clearInterval(sleepTimer); sleepTimer = null; sleepAt = 0; sleepEnd = false; if (ytReady && !muted) yt.setVolume(vol);
+  const dot = on => $$('.js-sleep').forEach(b => b.classList.toggle('on-dot', on));
+  if (min === 'end') { sleepEnd = true; dot(true); return toast('Stopping after this track'); }
+  if (!min) { dot(false); return toast('Sleep timer off'); }
+  dot(true); sleepAt = Date.now() + min * 60000; toast(`Sleep timer: ${min} min`);
+  sleepTimer = setInterval(() => {
+    const left = (sleepAt - Date.now()) / 1000;
+    if (left <= 0) {
+      clearInterval(sleepTimer); sleepTimer = null; sleepAt = 0; dot(false);
+      if (ytReady) { userPaused = true; yt.pauseVideo(); setTimeout(() => !muted && yt.setVolume(vol), 400); }
+      toast('Sleep timer: paused. Good night 🌙');
+    } else if (left < 20 && ytReady && !muted) yt.setVolume(Math.round(vol * left / 20));
+  }, 500);
+}
+
+/* ---------- volume ---------- */
+const updMute = () => $$('.js-mute').forEach(b => setIc(b, muted || vol === 0 ? 'mute' : 'vol'));
+export function setVol(v) {
+  vol = Math.max(0, Math.min(100, v)); $('#vol').value = vol; $('#vol').style.setProperty('--p', vol + '%');
+  muted = false; if (ytReady) { yt.unMute(); yt.setVolume(vol); } LS.set('vol', vol); updMute();
+}
+export function toggleMute() { muted = !muted; if (ytReady) muted ? yt.mute() : yt.unMute(); updMute(); }
+$('#vol').value = vol; $('#vol').style.setProperty('--p', vol + '%');
+$('#vol').addEventListener('input', e => setVol(+e.target.value));
+$('#vol').addEventListener('wheel', e => { e.preventDefault(); setVol(vol + (e.deltaY < 0 ? 5 : -5)); }, { passive: false });
+updMute();
+
+/* ---------- queue ---------- */
+export function queueNext(t) { S.queue.splice(S.idx + 1, 0, { ...t }); if (S.idx < 0) play(0); else toast('Playing next'); refreshQueueUI(); }
+export function queueAdd(t) { S.queue.push({ ...t }); if (S.idx < 0) play(0); else toast('Added to queue'); refreshQueueUI(); }
+export function queueAddAll(list) { const was = S.idx < 0; S.queue.push(...list.map(t => ({ ...t }))); if (was) play(0); toast(`Added ${list.length} to queue`); refreshQueueUI(); }
+export function clearQueue() {
+  const old = { q: S.queue, i: S.idx };
+  S.queue = S.queue.slice(S.idx, S.idx + 1); S.idx = S.queue.length ? 0 : -1; refreshQueueUI();
+  toast('Queue cleared', { label: 'Undo', fn: () => { const id = S.cur?.id; S.queue = old.q; S.idx = Math.max(0, old.q.findIndex(t => t.id === id)); refreshQueueUI(); } });
+}
+export function removeQueue(qi) {
+  if (qi === S.idx) return toast('That’s playing now');
+  const [t] = S.queue.splice(qi, 1); if (qi < S.idx) S.idx--; refreshQueueUI();
+  toast('Removed from queue', { label: 'Undo', fn: () => { S.queue.splice(qi, 0, t); if (qi <= S.idx) S.idx++; refreshQueueUI(); } });
+}
+export function moveQueue(from, to) {
+  if (from === to) return;
+  const [t] = S.queue.splice(from, 1); S.queue.splice(to, 0, t);
+  if (S.idx === from) S.idx = to; else if (from < S.idx && to >= S.idx) S.idx--; else if (from > S.idx && to <= S.idx) S.idx++;
+  saveLast();
+}
+export function refreshQueueUI() { if (/^#\/queue/.test(location.hash)) S.hooks.refresh(); if (npOpen) renderNPPanel(); saveLast(); }
+
+/* ---------- resume where you left off ---------- */
+function saveLast() { if (S.cur) LS.set('last', { queue: S.queue.slice(0, 150), idx: Math.min(S.idx, 149), t: ytReady && loaded ? yt.getCurrentTime() : resumeAt }); }
+export function restoreLast() {
+  const l = LS.get('last', null); if (!l || !l.queue?.length) return;
+  S.queue = l.queue; S.idx = Math.max(0, Math.min(l.idx, S.queue.length - 1)); S.cur = S.queue[S.idx]; resumeAt = l.t || 0; loaded = false; vidOn = !!S.cur.v;
+  syncUI(); placeVideo(); markCurrent();
+  const d = S.cur.dur || 0; tcs.forEach(e => e.textContent = fmt(resumeAt)); lastPct = -1; setSeekUI(d ? resumeAt / d : 0);
+}
+setInterval(() => { if (playing) saveLast(); }, 5000);
+addEventListener('pagehide', saveLast);
+
+/* ---------- UI sync ---------- */
+function syncUI(changed) {
+  const c = S.cur; if (!c) return; document.body.classList.remove('idle');
+  $('#barTitle').textContent = c.title; $('#barArtist').textContent = c.artist; $('#barArt').src = c.art;
+  $('#npTitle').textContent = c.title; $('#npArtist').textContent = c.artist; $('#npBg').src = thumb(c.id, 'hqdefault');
+  const art = $('#npArt'); art.onerror = () => { art.onerror = null; art.src = thumb(c.id, 'hqdefault'); art.classList.add('crop'); };
+  art.classList.toggle('crop', false); art.src = thumb(c.id, 'maxresdefault');
+  if (changed) {
+    animate($('#npArtW'), { scale: [0.9, 1], opacity: [0.4, 1] }, { type: 'spring', bounce: 0.35, visualDuration: 0.5 });
+    animate($('.b-l'), { x: [14, 0], opacity: [0.3, 1] }, { type: 'spring', bounce: 0.2, visualDuration: 0.35 });
+  }
+  document.body.classList.toggle('cur-video', !!c.v);
+  $('#npMode').innerHTML = `<button class="chip" data-act="np-video">${vidOn ? 'Audio only' : (c.v ? 'Show video' : 'Watch video')}</button>`;
+  $('#npLbl').textContent = c.v ? 'Now watching' : 'Now playing';
+  document.title = `${c.title} · Wave`; refreshLikes();
+  lastDur = -1; tds.forEach(e => e.textContent = fmt(c.dur));
+  document.documentElement.style.setProperty('--h', hue(c.artist));
+  artColour(c.id, thumb(c.id, 'mqdefault')).then(rgb => { if (S.cur === c) applyColour(rgb); });
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: c.title, artist: c.artist, album: c.v ? 'Wave · Videos' : 'Wave', artwork: [{ src: thumb(c.id, 'mqdefault'), sizes: '320x180', type: 'image/jpeg' }, { src: thumb(c.id, 'hqdefault'), sizes: '480x360', type: 'image/jpeg' }] });
+    const H = [['play', () => { userPaused = false; ytReady && loaded ? yt.playVideo() : toggle(); }], ['pause', () => { userPaused = true; ytReady && yt.pauseVideo(); }],
+      ['nexttrack', () => next(false)], ['previoustrack', prev], ['seekforward', () => seekBy(10)], ['seekbackward', () => seekBy(-10)],
+      ['seekto', d => ytReady && loaded && yt.seekTo(d.seekTime, true)], ['stop', () => { userPaused = true; ytReady && yt.pauseVideo(); }]];
+    for (const [a, f] of H) { try { navigator.mediaSession.setActionHandler(a, f); } catch { /* unsupported action */ } }
+  }
+}
+const seeks = $$('.js-seek'), tcs = $$('.js-tc'), tds = $$('.js-td'), mprog = $('#mprog');
+let lastSec = -1, lastDur = -1, lastPct = -1, lastPos = 0;
+function setSeekUI(f) {
+  const pct = Math.round(Math.max(0, Math.min(1, f || 0)) * 1000);
+  if (pct === lastPct) return; lastPct = pct;
+  const p = pct / 10 + '%';
+  for (const r of seeks) { if (!dragging) r.value = pct; r.style.setProperty('--p', p); }
+  mprog.style.width = p;
+}
+/** Time + seek bars. Does no DOM work while the app is in the background, and only touches what changed. */
+function tick(force) {
+  if (!ytReady || !S.cur || !loaded) return;
+  const d = yt.getDuration() || S.cur.dur || 0, c = yt.getCurrentTime() || 0;
+  if (playing && d && Date.now() - lastPos > 1000 && navigator.mediaSession?.setPositionState) {
+    lastPos = Date.now(); try { navigator.mediaSession.setPositionState({ duration: d, position: Math.min(c, d), playbackRate: speed }); } catch { /* ignore */ }
+  }
+  if (document.hidden && !force) return;
+  if (!dragging) {
+    const sec = Math.floor(c); if (sec !== lastSec || force) { lastSec = sec; const t = fmt(c); for (const e of tcs) e.textContent = t; }
+    setSeekUI(d ? c / d : 0);
+  }
+  if (Math.floor(d) !== lastDur) { lastDur = Math.floor(d); const t = fmt(d); for (const e of tds) e.textContent = t; }
+  if (npOpen && npTab === 'lyrics') syncLyrics(c);
+}
+setInterval(() => { if (playing) tick(); }, 250);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(true); });   // catch up instantly when you come back
+seeks.forEach(r => {
+  r.addEventListener('pointerdown', () => { dragging = true; });
+  r.addEventListener('input', () => {
+    const d = (ytReady && yt.getDuration()) || S.cur?.dur || 0;
+    r.style.setProperty('--p', r.value / 10 + '%'); tcs.forEach(e => e.textContent = fmt(d * r.value / 1000));
+  });
+  r.addEventListener('change', () => {
+    dragging = false; if (!S.cur) return;
+    const d = (ytReady && yt.getDuration()) || S.cur.dur || 0;
+    if (!loaded) { resumeAt = d * r.value / 1000; return loadCurrent(resumeAt); }
+    if (d) { yt.seekTo(d * r.value / 1000, true); lastPct = -1; }
+  });
+});
+
+/* ---------- where the YouTube player lives ----------
+   video view + full screen → big slot · video view → mini player in the corner · audio view → parked (invisible) behind the bar */
+export function placeVideo() {
+  const w = $('#ytwrap');
+  if (!S.cur) { w.className = 'hidden'; return; }
+  document.body.classList.toggle('vmode', videoView());
+  let r, cls;
+  if (npOpen && videoView()) { r = $('#npVideo').getBoundingClientRect(); cls = 'over'; }
+  else if (videoView() && !npOpen) {
+    const W = innerWidth <= 860 ? 176 : 240, H = Math.round(W * 9 / 16), b = $('#bar').getBoundingClientRect();
+    r = { left: innerWidth - W - 12, top: b.top - H - 12, width: W, height: H }; cls = 'mini';
+  } else {
+    const b = $('#bar').getBoundingClientRect();
+    r = { left: b.left + 8, top: b.top + 4, width: 200, height: 112 }; cls = 'park';
+  }
+  w.className = cls;
+  Object.assign(w.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+  setTimeout(fitVideo, 600);
+}
+function fitVideo() {
+  if (!ytReady || !yt.setSize) return;
+  const r = $('#ytwrap').getBoundingClientRect(); if (r.width > 20) yt.setSize(Math.round(r.width), Math.round(r.height));
+}
+$('#ytwrap').addEventListener('transitionend', e => { if (e.propertyName === 'width' || e.propertyName === 'height') fitVideo(); });
+addEventListener('resize', () => { const w = $('#ytwrap'); w.style.transition = 'none'; placeVideo(); requestAnimationFrame(() => { w.style.transition = ''; }); });
+/** Show / hide the picture. Hidden = audio only (keeps playing, uses less data). */
+export function toggleVideoView(quiet) {
+  if (!S.cur) return;
+  vidOn = !vidOn; syncUI(); placeVideo(); buzz();
+  if (quiet !== true && !vidOn && !npOpen) toast('Playing as audio', { label: 'Show video', fn: () => toggleVideoView(true) });
+}
+
+/** Close the player completely (✕ on the mini video / player bar). Undo brings it back where it was. */
+export function stopPlayer() {
+  if (!S.cur) return;
+  const snap = { queue: S.queue, idx: S.idx, t: curTime(), vid: vidOn, wasPlaying: playing };
+  userPaused = true; if (ytReady) yt.stopVideo();
+  loaded = false; playing = false; closeNP();
+  S.cur = null; S.queue = []; S.idx = -1; LS.set('last', null);
+  document.body.classList.remove('playing', 'cur-video', 'vmode'); document.body.classList.add('idle');
+  $('#barTitle').textContent = 'Nothing playing'; $('#barArtist').textContent = 'Pick a song to start'; $('#barArt').removeAttribute('src');
+  tcs.forEach(e => e.textContent = '0:00'); tds.forEach(e => e.textContent = '0:00'); lastPct = -1; setSeekUI(0);
+  $$('.js-play').forEach(b => { setIc(b, 'play'); b.classList.remove('loading'); });
+  document.title = 'Wave'; applyColour(null);
+  if ('mediaSession' in navigator) { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; }
+  placeVideo(); markCurrent(); refreshQueueUI();
+  toast('Player closed', { label: 'Undo', fn: () => {
+    S.queue = snap.queue; S.idx = snap.idx; S.cur = S.queue[S.idx]; resumeAt = snap.t; vidOn = snap.vid;
+    syncUI(); placeVideo(); markCurrent(); lastPct = -1; setSeekUI((S.cur.dur && resumeAt / S.cur.dur) || 0);
+    tcs.forEach(e => e.textContent = fmt(resumeAt)); if (snap.wasPlaying) toggle(); saveLast();
+  } });
+}
+
+/* ---------- mini video: tap for controls, swipe sideways to close ---------- */
+(() => {
+  const w = $('#ytwrap'), ov = $('#ytov'); let x0 = null, dx = 0, hideT = 0, moved = false;
+  const showCtl = () => { w.classList.add('ctl'); clearTimeout(hideT); hideT = setTimeout(() => w.classList.remove('ctl'), 3000); };
+  ov.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; x0 = e.clientX; dx = 0; moved = false; try { ov.setPointerCapture(e.pointerId); } catch { /* synthetic event */ } });
+  ov.addEventListener('pointermove', e => {
+    if (x0 == null) return; dx = e.clientX - x0; if (Math.abs(dx) > 6) moved = true;
+    if (moved) { w.style.transition = 'none'; w.style.transform = `translateX(${dx}px)`; w.style.opacity = String(Math.max(0.2, 1 - Math.abs(dx) / 260)); }
+  });
+  const end = () => {
+    if (x0 == null) return; x0 = null; w.style.transition = '';
+    if (Math.abs(dx) > 90) { w.style.transform = `translateX(${Math.sign(dx) * 400}px)`; w.style.opacity = '0'; setTimeout(() => { w.style.transform = ''; w.style.opacity = ''; stopPlayer(); }, 250); return; }
+    w.style.transform = ''; w.style.opacity = '';
+    if (!moved) { if (w.classList.contains('ctl') || matchMedia('(hover:hover)').matches) openNP(); else showCtl(); }
+  };
+  ov.addEventListener('pointerup', end); ov.addEventListener('pointercancel', end);
+  ov.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') w.classList.add('ctl'); });
+  ov.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') w.classList.remove('ctl'); });
+  ov.addEventListener('click', e => { if (e.target.closest('button')) showCtl(); });
+})();
+
+/* ---------- full-screen player ---------- */
+export function openNP(tab) {
+  if (!S.cur) return toast('Play something first');
+  npOpen = true; $('#np').classList.add('open'); $('#np').setAttribute('aria-hidden', 'false'); document.body.classList.add('np-on');
+  placeVideo(); renderNPPanel(tab);
+  animate($('.np-main'), { y: [60, 0], opacity: [0, 1] }, { type: 'spring', bounce: 0.22, visualDuration: 0.55 });
+}
+export function closeNP() {
+  if (!npOpen) return;
+  npOpen = false; $('#np').classList.remove('open'); $('#np').setAttribute('aria-hidden', 'true'); document.body.classList.remove('np-on');
+  $('#np .np-in').style.transform = ''; placeVideo();
+}
+let sortable = null;
+export function renderNPPanel(tab) {
+  if (tab) npTab = tab;
+  $$('#np .tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === npTab));
+  const p = $('#npPanel'); sortable?.destroy(); sortable = null;
+  if (npTab === 'next') {
+    const up = S.queue.slice(S.idx + 1, S.idx + 61);
+    p.innerHTML = up.length ? `<div class="rows">${up.map((t, i) => row(t, null, i, { qi: S.idx + 1 + i, drag: true })).join('')}</div>` : '<div class="empty muted">Nothing queued. Autoplay will pick similar tracks when this one ends.</div>';
+    if (up.length && window.Sortable) sortable = new Sortable($('.rows', p), { handle: '.dh', animation: 220, easing: 'cubic-bezier(.22,1,.36,1)', ghostClass: 'ghost', onEnd: e => { moveQueue(S.idx + 1 + e.oldIndex, S.idx + 1 + e.newIndex); renderNPPanel(); } });
+  } else showLyrics(p);
+}
+
+/* ---------- lyrics: synced (karaoke-style) when available, plain otherwise ---------- */
+let lyrLines = null, lyrOn = -1, lyrUserScroll = 0;
+$('#npPanel').addEventListener('wheel', () => { lyrUserScroll = Date.now(); }, { passive: true });
+$('#npPanel').addEventListener('touchmove', () => { lyrUserScroll = Date.now(); }, { passive: true });
+const parseLRC = txt => txt.split('\n').map(l => { const m = /^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$/.exec(l.trim()); return m ? { t: +m[1] * 60 + +m[2], x: m[3] } : null; }).filter(Boolean);
+async function fetchLyrics(t) {
+  const get = u => { const c = new AbortController(); setTimeout(() => c.abort(), 7000); return fetch(u, { signal: c.signal }).then(r => r.json()); };
+  const JUNK = /\(.*?\)|\[.*?\]|#\S+|\b(official.*|lyric(s|al)?\b.*|with lyrics|full (song|video)|video song|music video|\d+k\s*\/\s*\d+k|8k|4k|hd)\b|-\s*topic|\bft\.?.*|\bfeat\.?.*/gi;
+  const cl = x => x.replace(JUNK, '').replace(/["“”]/g, '').replace(/\s{2,}/g, ' ').trim();
+  const ar = cl(t.artist), raw = t.title;
+  // Title variants: a "quoted" song name, the whole cleaned title, and each side of "Artist - Song".
+  const quoted = /["“](.+?)["”]/.exec(raw)?.[1];
+  const variants = [...new Set([quoted, cl(raw), ...raw.split(/\s[-–|]\s/).map(cl)].filter(v => v && v.length > 1))].slice(0, 3);
+  const ti = variants[0] || cl(raw);
+  const norm = x => (x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  // YouTube's "artist" is often the label's channel (T-Series, Sony…), so after artist+title we also
+  // search by title alone and only accept a song of about the same length, or with exactly that name.
+  const pick = (r, strict) => {
+    const c = (r || []).filter(x => x.syncedLyrics || x.plainLyrics); if (!c.length) return null;
+    const near = t.dur ? c.filter(x => Math.abs((x.duration || 0) - t.dur) <= 8) : [];
+    const named = c.filter(x => variants.some(v => norm(v) === norm(x.trackName)));
+    const pool = near.length ? near : named.length ? named : strict ? [] : c; if (!pool.length) return null;
+    const s = pool.find(x => x.syncedLyrics) || pool[0];
+    return { synced: s.syncedLyrics ? parseLRC(s.syncedLyrics) : null, plain: s.plainLyrics || '' };
+  };
+  const lr = q => get(`https://lrclib.net/api/search?q=${encodeURIComponent(q)}`).catch(() => []);
+  const a1 = (async () => {
+    const first = pick(await lr(`${ar} ${ti}`), !/^(t-series|sony|zee|saregama|tips|speed records|aditya|lahari|think music|times|yrf|eros)/i.test(ar));
+    if (first) return first;
+    for (const v of variants) { const x = pick(await lr(v), true); if (x) return x; }
+    return null;
+  })().catch(() => null);
+  const a2 = get(`https://api.lyrics.ovh/v1/${encodeURIComponent(ar)}/${encodeURIComponent(ti)}`).then(r => (r.lyrics ? { synced: null, plain: r.lyrics } : null)).catch(() => null);
+  return (await a1) || (await a2) || { synced: null, plain: '' };
+}
+async function showLyrics(p) {
+  const t = S.cur; if (!t) return;
+  const show = L => {
+    lyrOn = -1;
+    if (L.synced?.length) {
+      lyrLines = L.synced;
+      p.innerHTML = `<div class="lyr sync">${L.synced.map((l, i) => `<p data-li="${i}" data-t="${l.t}">${esc(l.x) || '♪'}</p>`).join('')}</div><div class="lyr-src">Synced lyrics · lrclib.net</div>`;
+      if (ytReady && loaded) syncLyrics(yt.getCurrentTime());
+    } else { lyrLines = null; p.innerHTML = L.plain ? `<div class="lyr">${esc(L.plain)}</div>` : `<div class="empty muted">No lyrics found for this ${t.v ? 'video' : 'song'}.</div>`; }
+  };
+  if (lyricsCache[t.id]) return show(lyricsCache[t.id]);
+  p.innerHTML = '<div class="lyr-load"><span></span><span></span><span></span></div>';
+  lyricsCache[t.id] = await fetchLyrics(t);
+  if (S.cur === t && npOpen && npTab === 'lyrics') show(lyricsCache[t.id]);
+}
+function syncLyrics(time) {
+  if (!lyrLines) return;
+  let i = -1; for (let k = 0; k < lyrLines.length; k++) { if (lyrLines[k].t <= time + 0.25) i = k; else break; }
+  if (i === lyrOn) return; lyrOn = i;
+  $$('#npPanel .lyr.sync p').forEach((el, k) => { el.classList.toggle('on', k === i); el.classList.toggle('past', k < i); });
+  const el = $(`#npPanel p[data-li="${i}"]`);
+  if (el && Date.now() - lyrUserScroll > 3000) { const p = $('#npPanel'); p.scrollTo({ top: el.offsetTop - p.clientHeight / 2 + el.offsetHeight / 2, behavior: 'smooth' }); }
+}
+$('#npPanel').addEventListener('click', e => { const l = e.target.closest('.lyr.sync p'); if (l && ytReady && loaded) { yt.seekTo(+l.dataset.t, true); lyrUserScroll = 0; press(l); } });
+
+/* ---------- double-tap the artwork to skip ±10 s (phone) ---------- */
+let lastTap = 0;
+$('#npArtW').addEventListener('click', e => {
+  const now = Date.now(), r = e.currentTarget.getBoundingClientRect();
+  if (now - lastTap < 320) {
+    const fwd = e.clientX > r.left + r.width / 2; seekBy(fwd ? 10 : -10, false); buzz(12);
+    const h = document.createElement('div'); h.className = 'seekhint ' + (fwd ? 'r' : 'l'); h.textContent = fwd ? '+10s' : '−10s';
+    e.currentTarget.appendChild(h); setTimeout(() => h.remove(), 650); lastTap = 0;
+  } else lastTap = now;
+});

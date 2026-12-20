@@ -1,0 +1,4 @@
+.DS_Store
+*.png
+!icons/*.png
+node_modules/

@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#09090d">
+<meta name="description" content="Wave: songs and videos from YouTube, in one place.">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="preconnect" href="https://www.googleapis.com">
+<link rel="preconnect" href="https://i.ytimg.com">
+<link rel="preconnect" href="https://www.youtube.com">
+<title>Wave</title>
+<link rel="stylesheet" href="style.css">
+<script src="config.js"></script>
+<script src="vendor/motion.js" defer></script>
+<script src="vendor/sortable.min.js" defer></script>
+<script src="vendor/color-thief.js" defer></script>
+</head>
+<body data-mode="songs">
+<div id="app">
+  <aside id="side">
+    <a class="logo" href="#/home"><svg viewBox="0 0 24 24"><path d="M3 12h2v0M6 8v8M10 4v16M14 7v10M18 9v6M21 11v2" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg><b>Wave</b></a>
+    <nav id="modesw" class="modesw" aria-label="Songs or videos">
+      <i class="seg-ind"></i>
+      <a href="#/home" data-m="songs" data-nav="home"><i data-ic="headph"></i>Songs</a>
+      <a href="#/videos" data-m="videos" data-nav="videos"><i data-ic="video"></i>Videos</a>
+    </nav>
+    <nav class="snav">
+      <a href="#/search" data-nav="search"><i data-ic="search"></i>Search</a>
+      <a href="#/queue" data-nav="queue"><i data-ic="queue"></i>Queue</a>
+    </nav>
+    <div class="lib">
+      <div class="libh"><a href="#/library" data-nav="library"><i data-ic="library"></i>Your Library</a><button class="ib" data-act="newpl" title="New playlist" data-ic="plus"></button></div>
+      <div id="sidepl"></div>
+    </div>
+  </aside>
+
+  <section id="stage">
+    <div id="tint"></div>
+    <header id="top">
+      <div class="navbtns"><button id="back" class="ib circ" data-ic="cl" title="Back"></button><button id="fwd" class="ib circ" data-ic="cr" title="Forward"></button></div>
+      <form id="sform" autocomplete="off" role="search">
+        <i data-ic="search"></i>
+        <input id="gq" type="search" placeholder="Search songs, artists, albums" enterkeyhint="search" aria-label="Search" spellcheck="false">
+        <button type="button" id="gqx" data-ic="close" title="Clear search" aria-label="Clear search" hidden></button>
+        <div id="sugg"></div>
+      </form>
+      <button id="syncbtn" class="ib circ" data-act="sync" data-ic="user" title="Sync" hidden></button>
+      <button class="ib circ" data-act="options" data-ic="tune" id="optbtn" title="Options"></button>
+    </header>
+    <main id="view" tabindex="-1"></main>
+  </section>
+
+  <footer id="bar">
+    <div class="b-l">
+      <img id="barArt" class="art" alt="" data-act="np-open">
+      <div class="b-m"><a id="barTitle" data-act="np-open" class="t">Nothing playing</a><div id="barArtist" class="a">Pick a song to start</div></div>
+      <button class="ib like-cur" data-act="like-cur" data-ic="heart" title="Like (L)"></button>
+    </div>
+    <div class="b-c">
+      <div class="ctl">
+        <button class="ib js-shuf" data-act="shuffle" data-ic="shuffle" title="Shuffle (S)"></button>
+        <button class="ib" data-act="prev" data-ic="prev" title="Previous (P)"></button>
+        <button class="ib skip" data-act="skipb" title="Back 10 s (←  or  J)"><i data-ic="rw"></i><b>10</b></button>
+        <button class="play js-play" data-act="play" data-ic="play" title="Play / Pause (Space or K)"></button>
+        <button class="ib skip" data-act="skipf" title="Forward 10 s (→  or  L)"><i data-ic="fw"></i><b>10</b></button>
+        <button class="ib" data-act="next" data-ic="next" title="Next (N)"></button>
+        <button class="ib js-rep" data-act="repeat" data-ic="repeat" title="Repeat (R)"></button>
+      </div>
+      <div class="sk"><span class="js-tc">0:00</span><input class="rng js-seek" type="range" min="0" max="1000" value="0" aria-label="Seek"><span class="js-td">0:00</span></div>
+    </div>
+    <div class="b-r">
+      <button class="ib" data-act="np-lyrics" data-ic="mic" title="Lyrics"></button>
+      <a class="ib" href="#/queue" data-ic="queue" title="Queue (Q)"></a>
+      <button class="ib js-speed" data-act="speed" data-ic="speed" title="Playback speed"></button>
+      <button class="ib js-sleep" data-act="sleep" data-ic="timer" title="Sleep timer"></button>
+      <button class="ib js-mute" data-act="mute" data-ic="vol" title="Mute (M)"></button>
+      <input id="vol" class="rng" type="range" min="0" max="100" value="80" aria-label="Volume">
+      <button class="ib" data-act="np-open" data-ic="expand" title="Full screen (F)"></button>
+    </div>
+    <button class="ib bar-x" data-act="stop" data-ic="close" title="Close player (X)"></button>
+    <div class="mprog"><i id="mprog"></i></div>
+  </footer>
+
+  <nav id="tabs">
+    <a href="#/home" data-nav="home"><i data-ic="headph"></i><span>Songs</span></a>
+    <a href="#/videos" data-nav="videos"><i data-ic="video"></i><span>Videos</span></a>
+    <a href="#/search" data-nav="search"><i data-ic="search"></i><span>Search</span></a>
+    <a href="#/library" data-nav="library"><i data-ic="library"></i><span>Library</span></a>
+  </nav>
+</div>
+
+<div id="np" aria-hidden="true">
+  <div class="np-bg"><img id="npBg" alt=""><i class="blob b1"></i><i class="blob b2"></i></div>
+  <div class="np-in">
+    <div class="np-top"><button class="ib circ" data-act="np-close" data-ic="chd" title="Close (Esc)"></button><div class="np-lbl" id="npLbl">Now playing</div><button class="ib circ" data-act="menu-cur" data-ic="more" title="More"></button></div>
+    <div class="np-main">
+      <div class="np-l">
+        <div id="npArtW" title="Double-tap left / right to skip 10 s"><img id="npArt" alt=""><div class="ring"></div></div>
+        <div id="npVideo"></div>
+        <div class="np-meta"><div class="mm"><div id="npTitle"></div><div id="npArtist"></div></div><span id="npMode"></span><button class="ib like-cur" data-act="like-cur" data-ic="heart"></button></div>
+        <div class="sk"><span class="js-tc">0:00</span><input class="rng js-seek" type="range" min="0" max="1000" value="0" aria-label="Seek"><span class="js-td">0:00</span></div>
+        <div class="ctl">
+          <button class="ib js-shuf" data-act="shuffle" data-ic="shuffle"></button>
+          <button class="ib" data-act="prev" data-ic="prev"></button>
+          <button class="ib skip" data-act="skipb" title="Back 10 s (←  or  J)"><i data-ic="rw"></i><b>10</b></button>
+          <button class="play js-play" data-act="play" data-ic="play"></button>
+          <button class="ib skip" data-act="skipf" title="Forward 10 s (→  or  L)"><i data-ic="fw"></i><b>10</b></button>
+          <button class="ib" data-act="next" data-ic="next"></button>
+          <button class="ib js-rep" data-act="repeat" data-ic="repeat"></button>
+        </div>
+        <div class="np-extra">
+          <button class="ib js-sleep" data-act="sleep" data-ic="timer" title="Sleep timer"></button>
+          <button class="ib js-speed" data-act="speed" data-ic="speed" title="Speed"></button>
+          <button class="ib js-mute" data-act="mute" data-ic="vol" title="Mute"></button>
+          <button class="ib" data-act="np-queue" data-ic="queue" title="Queue"></button>
+        </div>
+      </div>
+      <div class="np-r">
+        <div class="tabs"><button data-tab="next" class="on">Up next</button><button data-tab="lyrics">Lyrics</button></div>
+        <div id="npPanel"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="ytwrap" class="hidden"><div id="ytbox"></div>
+  <div id="ytov">
+    <div class="ov-top">
+      <button data-act="np-open" data-ic="expand" title="Open full player"></button>
+      <span class="grow"></span>
+      <button data-act="np-video" data-ic="headph" title="Audio only (V)"></button>
+      <button data-act="stop" data-ic="close" title="Close video (X)" class="ov-x"></button>
+    </div>
+    <div class="ov-mid">
+      <button data-act="skipb" title="Back 10 s" class="skip"><i data-ic="rw"></i><b>10</b></button>
+      <button data-act="play" data-ic="play" class="js-play ov-play" title="Play / Pause"></button>
+      <button data-act="skipf" title="Forward 10 s" class="skip"><i data-ic="fw"></i><b>10</b></button>
+    </div>
+  </div>
+</div>
+<div id="osd"></div>
+<div id="layer"></div>
+<div id="toasts"></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
