@@ -1,6 +1,6 @@
 /* Page views. Songs side: home, liked, playlists. Videos side: videos home, liked videos, watch later.
    Shared: search (Songs / Videos / Playlists tabs), library, history, queue. */
-import { $, ic, esc, grad, hue, debounce, ago } from './util.js';
+import { $, ic, esc, grad, hue, debounce, ago, thumb } from './util.js';
 import { plNames, plSorts } from './library.js';
 import { S, isLiked, persist, songsOnly, videosOnly } from './state.js';
 import { trending, searchTracks, searchPlaylists, playlistTracks } from './api.js';
@@ -40,7 +40,16 @@ export const Views = {
     });
     const slots = [...weave(groups, 6), { id: 'htr', title: 'Trending now', min: 6, load: () => trending('10') }];
     const langNames = mixLabel() || 'All languages';
-    el.innerHTML = `<div class="hello"><h1>${greet}</h1><button class="pill" data-act="langs" title="Change music languages & artists">${ic('note')}${esc(langNames)}${ic('edit', 'pe')}</button></div>
+    const last = hist[0], likedN = songsOnly(S.likes).length;
+    const hero = last
+      ? `<section class="hn" style="--art:url('${thumb(last.id, 'hqdefault')}')"><div class="hn-bg"></div>
+          <div class="hn-in"><img class="hn-art" src="${esc(last.art)}" alt=""><div class="hn-tx"><small>Pick up where you left off</small><b>${esc(last.title)}</b><span>${esc(last.artist)}</span></div></div>
+          <div class="hn-act"><button class="hn-play" data-act="heroplay">${ic('play')}Play</button>${likedN >= 3 ? `<button class="hn-b" data-act="heroshuf">${ic('shuffle')}Shuffle liked</button>` : `<a class="hn-b" href="#/history">${ic('clock')}History</a>`}</div></section>`
+      : `<section class="hn welcome"><div class="hn-bg"></div><div class="hn-in"><div class="hn-tx"><small>Welcome to Wave</small><b>Find your sound</b><span>Search any song in the world, or start from a mix below.</span></div></div>
+          <div class="hn-act"><a class="hn-play" href="#/search">${ic('search')}Search</a><a class="hn-b" href="#/library">${ic('library')}Library</a></div></section>`;
+    const dateLine = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+    el.innerHTML = `<div class="hello hh"><div><small class="hdate">${esc(dateLine)}</small><h1>${greet}</h1></div><button class="pill" data-act="langs" title="Change music languages & artists">${ic('note')}${esc(langNames)}${ic('edit', 'pe')}</button></div>
+      ${hero}
       <div class="quick">${quick.map(q => `<a class="qt" href="${q.href}">${q.cv}<span>${esc(q.name)}</span><i class="qp">${ic('play')}</i></a>`).join('')}</div>
       <div id="hMix"><h2>Made for you</h2>${skel()}</div>
       ${slots.map(x => `<div id="${x.id}"><h2>${esc(x.title)}</h2>${skel()}</div>`).join('')}

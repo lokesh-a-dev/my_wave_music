@@ -17,12 +17,18 @@ function indicator() {
   return ind;
 }
 /** Put the glass highlight under tab i (can be fractional while dragging). */
+let placed = false;
 function placeInd(i, drag) {
   const el = indicator(); if (!el || i < 0) { if (el) el.style.opacity = '0'; return; }
   el.style.opacity = '1';
-  el.style.transition = drag ? 'none' : '';
+  el.style.transition = drag || !placed ? 'none' : '';   // the very first placement just appears, it doesn't slide in from the left
+  placed = true;
   el.style.transform = `translateX(${Math.max(0, Math.min(TABS.length - 1, i)) * 100}%)`;
 }
+document.addEventListener('click', e => {   // a tap on a tab: the bubble starts sliding now, not after the page has loaded
+  const a = e.target.closest?.('#tabs a[data-nav]'); if (!a || !phone()) return;
+  const k = TABS.indexOf(a.dataset.nav); if (k >= 0) placeInd(k);
+}, true);
 addEventListener('hashchange', () => setTimeout(() => placeInd(tabIndex()), 0));
 addEventListener('resize', () => placeInd(tabIndex()));
 setTimeout(() => placeInd(tabIndex()), 0);
@@ -98,11 +104,13 @@ function finish() {
   const idx = x => { const r = bar().getBoundingClientRect(), pad = 5, w = (r.width - pad * 2) / TABS.length; return Math.max(0, Math.min(TABS.length - 1, (x - r.left - pad) / w - 0.5)); };
   document.addEventListener('pointerdown', e => {
     if (!phone() || !e.target.closest('#tabs') || e.pointerType === 'mouse') return;
-    down = true; moved = false; id = e.pointerId; startX = e.clientX; bar().classList.add('glassing');
+    down = true; moved = false; id = e.pointerId; startX = e.clientX;   // (the glass bubble only grows once you actually drag)
+    const k = idx(e.clientX); placeInd(Math.round(k));   // slide under the finger right away, like iOS
   });
   document.addEventListener('pointermove', e => {
     if (!down || e.pointerId !== id) return;
     if (!moved && Math.abs(e.clientX - startX) < 6) return;
+    if (!moved) bar().classList.add('glassing');
     moved = true; e.preventDefault();
     const f = idx(e.clientX); placeInd(f, true);
     const near = Math.round(f); bar().querySelectorAll('a').forEach((a, k) => a.classList.toggle('lift', k === near));

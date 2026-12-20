@@ -1008,10 +1008,10 @@ h2 small.muted{font-size:12px;font-weight:500;margin-left:6px}
  #app{padding:0;gap:0}
  #stage{grid-row:1/-1;grid-column:1;border-radius:0}
  #tabs,#bar{grid-column:1}
- #view{padding-bottom:calc(158px + env(safe-area-inset-bottom));will-change:transform}
+ #view{padding-bottom:calc(158px + env(safe-area-inset-bottom));}
+ #view.swiping{will-change:transform}
  body.idle #view{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
  #view.swiping{overflow:hidden}
- #top{background:color-mix(in srgb,var(--bg2) 55%,transparent);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px)}
  /* floating glass tab bar with a sliding highlight */
  #tabs{position:relative;z-index:40;align-self:end;margin:0 10px calc(8px + env(safe-area-inset-bottom));padding:5px;border-radius:30px;
    background:color-mix(in srgb,var(--bg2) 58%,transparent);-webkit-backdrop-filter:saturate(190%) blur(24px);backdrop-filter:saturate(190%) blur(24px);
@@ -1039,10 +1039,155 @@ h2 small.muted{font-size:12px;font-weight:500;margin-left:6px}
  #tabs .tabind{background:linear-gradient(180deg,rgb(255 255 255 / .30),rgb(255 255 255 / .10) 55%,rgb(255 255 255 / .16));border:1px solid rgb(255 255 255 / .28);
    box-shadow:inset 0 1.5px 0 rgb(255 255 255 / .45),inset 0 -2px 6px rgb(255 255 255 / .08),0 4px 14px rgb(0 0 0 / .30);
    -webkit-backdrop-filter:blur(6px) saturate(170%);backdrop-filter:blur(6px) saturate(170%);
-   transition:transform .5s cubic-bezier(.3,1.5,.4,1),scale .3s cubic-bezier(.3,1.6,.4,1),opacity .2s}
+   transition:transform .38s cubic-bezier(.3,1.18,.4,1),scale .25s cubic-bezier(.3,1.3,.4,1),opacity .2s}
  #tabs.glassing .tabind{scale:1.22 1.14;box-shadow:inset 0 1.5px 0 rgb(255 255 255 / .55),0 10px 26px rgb(0 0 0 / .38),0 0 0 1px rgb(255 255 255 / .12)}
  #tabs a{transition:color .2s,transform .3s cubic-bezier(.3,1.6,.4,1)}
  #tabs a.lift{transform:translateY(-3px) scale(1.14);color:var(--fg)}#tabs a.lift .ic{color:var(--acc)}
  #tabs a span{text-shadow:0 1px 6px rgb(0 0 0 / .35)}
  #bar{background:linear-gradient(180deg,rgb(255 255 255 / .12),rgb(255 255 255 / .04)),color-mix(in srgb,var(--bg2) 50%,transparent);border-color:rgb(255 255 255 / .16);box-shadow:0 12px 32px rgb(0 0 0 / .4),inset 0 1px 0 rgb(255 255 255 / .22)}
+}
+
+/* tab taps: no flash. The highlight slides, the label colour fades, nothing jumps */
+@media(max-width:860px){
+ #tabs a{-webkit-tap-highlight-color:transparent;transition:color .25s ease,transform .25s cubic-bezier(.3,1.6,.4,1)}
+ #tabs a .ic{transition:color .25s ease,transform .3s cubic-bezier(.3,1.6,.4,1)}
+ #tabs a:active{transform:scale(.94)}
+ #view{animation:none}
+ #view>.page,#view>div{animation-duration:.28s}
+}
+@media(max-width:860px){
+ .page{animation:pagep .26s ease-out both}
+ @keyframes pagep{from{opacity:.35;transform:translateY(5px)}to{opacity:1;transform:none}}
+}
+
+/* =====================================================================
+   Wave glass theme: the whole phone app (≤860px) + the home hero card
+   ===================================================================== */
+/* home hero ("pick up where you left off") */
+.hn{position:relative;border-radius:28px;overflow:hidden;padding:16px;margin:14px 0 18px;isolation:isolate;max-width:760px;border:1px solid rgb(255 255 255 / .16);box-shadow:inset 0 1px 0 rgb(255 255 255 / .2),0 18px 44px rgb(0 0 0 / .38);color:#fff;animation:rise .55s var(--ease) both}
+.hn-bg{position:absolute;inset:-34px;z-index:-2;background:var(--art) center/cover;filter:blur(30px) saturate(1.7);opacity:.85;transform:scale(1.15)}
+.hn::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,rgb(0 0 0 / .04),rgb(0 0 0 / .5))}
+.hn-in{display:flex;gap:14px;align-items:center}
+.hn-art{width:92px;height:92px;border-radius:20px;object-fit:cover;flex:none;box-shadow:0 12px 30px rgb(0 0 0 / .5),0 0 0 1px rgb(255 255 255 / .18)}
+.hn-tx{min-width:0;display:flex;flex-direction:column;gap:3px}
+.hn-tx small{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;opacity:.78}
+.hn-tx b{font-size:21px;line-height:1.2;font-weight:800;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-shadow:0 2px 12px rgb(0 0 0 / .35)}
+.hn-tx span{opacity:.85;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hn-act{display:flex;gap:10px;margin-top:16px}
+.hn-play,.hn-b{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:12px 14px;border-radius:30px;font-weight:800;font-size:15px;border:0;cursor:pointer;color:inherit;transition:transform .25s var(--spring),filter .2s}
+.hn-play{background:linear-gradient(180deg,#fff,#e9e7f5);color:#17151f;box-shadow:0 8px 22px rgb(0 0 0 / .3),inset 0 -2px 0 rgb(0 0 0 / .06)}
+.hn-b{background:rgb(255 255 255 / .16);border:1px solid rgb(255 255 255 / .3);box-shadow:inset 0 1px 0 rgb(255 255 255 / .3)}
+.hn-play:active,.hn-b:active{transform:scale(.95)}
+.hn .ic{width:18px;height:18px}
+.hn.welcome .hn-bg{background:linear-gradient(135deg,#6d28d9,#22d3ee 65%,#f43f5e);filter:none;opacity:1;inset:0;transform:none}
+.hn.welcome .hn-tx b{font-size:26px}
+.hh .hdate{display:block;font-size:12px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--mute);margin-bottom:2px}
+.hh h1{margin:0}
+
+@media(max-width:860px){
+ :root{--gl1:rgb(255 255 255 / .12);--gl2:rgb(255 255 255 / .035);--gline:rgb(255 255 255 / .13);--ghi:rgb(255 255 255 / .18);--gsh:0 8px 26px rgb(0 0 0 / .28);--aur:.42}
+ [data-theme=light]{--gl1:rgb(255 255 255 / .8);--gl2:rgb(255 255 255 / .5);--gline:rgb(255 255 255 / .95);--ghi:rgb(255 255 255 / 1);--gsh:0 8px 26px rgb(70 70 130 / .14);--aur:.2}
+ /* aurora: soft colour behind everything (follows the playing song), so the glass has something to refract */
+ body::before{content:"";position:fixed;inset:-10% -10% -10% -10%;z-index:0;pointer-events:none;
+  background:radial-gradient(60% 36% at 8% 6%,rgb(var(--dyn) / var(--aur)),transparent 72%),radial-gradient(50% 32% at 98% 28%,rgb(34 211 238 / calc(var(--aur) * .45)),transparent 72%),radial-gradient(64% 38% at 22% 92%,rgb(244 63 94 / calc(var(--aur) * .3)),transparent 72%);}
+ #app{position:relative;z-index:1;background:none}
+ #stage{background:transparent}
+ #tint{display:none}
+ /* top bar */
+ #top{padding:calc(10px + env(safe-area-inset-top)) 12px 8px}
+ #top.scrolled{background:color-mix(in srgb,var(--bg) 55%,transparent);-webkit-backdrop-filter:saturate(180%) blur(22px);backdrop-filter:saturate(180%) blur(22px);box-shadow:0 1px 0 var(--gline)}
+ #sform{background:linear-gradient(180deg,var(--gl1),var(--gl2));border:1px solid var(--gline);box-shadow:inset 0 1px 0 var(--ghi),0 4px 16px rgb(0 0 0 / .12)}
+ #top .ib.circ{background:linear-gradient(180deg,var(--gl1),var(--gl2));border:1px solid var(--gline);box-shadow:inset 0 1px 0 var(--ghi)}
+ /* page titles and sections */
+ #view{padding-left:16px;padding-right:16px}
+ h1{font-size:30px;letter-spacing:-.02em}
+ h2{font-size:21px;margin:26px 0 12px;letter-spacing:-.01em}
+ h2 a{padding:5px 12px;border-radius:20px;background:linear-gradient(180deg,var(--gl1),var(--gl2));border:1px solid var(--gline);color:var(--fg);font-size:12px;font-weight:700;box-shadow:inset 0 1px 0 var(--ghi)}
+ h2 a:hover{text-decoration:none}
+ /* glass surfaces */
+ .card,.qt,.chip,.btn.sec,.seg,.tvsearch,.tvlang,.find,.pill,.lyr-off,.hh .pill{background:linear-gradient(165deg,var(--gl1),var(--gl2));border:1px solid var(--gline);box-shadow:inset 0 1px 0 var(--ghi),var(--gsh)}
+ .chip,.btn.sec,.pill,.find{box-shadow:inset 0 1px 0 var(--ghi)}
+ .chip.on{background:var(--fg);color:var(--bg);border-color:transparent;box-shadow:0 6px 18px rgb(0 0 0 / .25)}
+ .btn.sec{color:var(--fg)}
+ .btn:not(.sec):not(.danger),.pbtn{background:linear-gradient(180deg,color-mix(in srgb,var(--acc) 82%,#fff),var(--acc));box-shadow:inset 0 1px 0 rgb(255 255 255 / .4),0 8px 22px color-mix(in srgb,var(--acc) 45%,transparent)}
+ .card{width:150px;padding:10px;border-radius:22px}
+ .card .im{border-radius:15px;margin-bottom:10px;box-shadow:0 6px 18px rgb(0 0 0 / .35)}
+ .card .ct{font-weight:700}
+ .qt{height:58px;border-radius:18px;font-size:13.5px}
+ .qt .cv{width:58px;height:58px;border-radius:0}
+ .tile{border-radius:20px;border:1px solid rgb(255 255 255 / .2);box-shadow:inset 0 1px 0 rgb(255 255 255 / .3),0 8px 22px rgb(0 0 0 / .25)}
+ .seg a.on,.seg .seg-ind{background:linear-gradient(180deg,color-mix(in srgb,var(--acc) 82%,#fff),var(--acc))}
+ .vcard .vth,.vcard img{border-radius:18px}
+ .row{border-radius:16px}
+ .row.cur,body.dyn .row.cur{background:linear-gradient(90deg,rgb(var(--dyn) / .22),transparent)}
+ .hero .cover{border-radius:24px;box-shadow:0 20px 50px rgb(0 0 0 / .45),0 0 0 1px var(--gline)}
+ /* sheets, dialogs, toasts */
+ .menu.sheet,.menu{background:linear-gradient(180deg,rgb(255 255 255 / .15),rgb(255 255 255 / .05)),color-mix(in srgb,var(--bg2) 64%,transparent);-webkit-backdrop-filter:blur(32px) saturate(190%);backdrop-filter:blur(32px) saturate(190%);border:1px solid var(--gline);border-bottom:0;box-shadow:0 -20px 60px rgb(0 0 0 / .5),inset 0 1px 0 var(--ghi)}
+ .menu.sheet{border-radius:28px 28px 0 0}
+ .modal{background:linear-gradient(180deg,rgb(255 255 255 / .15),rgb(255 255 255 / .05)),color-mix(in srgb,var(--bg2) 66%,transparent);-webkit-backdrop-filter:blur(32px) saturate(190%);backdrop-filter:blur(32px) saturate(190%);border:1px solid var(--gline);border-radius:28px;box-shadow:0 30px 90px rgb(0 0 0 / .6),inset 0 1px 0 var(--ghi)}
+ .toast{background:color-mix(in srgb,var(--bg2) 70%,transparent);color:var(--fg);-webkit-backdrop-filter:blur(24px) saturate(190%);backdrop-filter:blur(24px) saturate(190%);border:1px solid var(--gline);box-shadow:0 12px 34px rgb(0 0 0 / .4),inset 0 1px 0 var(--ghi)}
+ .toast button{color:var(--acc);font-weight:800}
+ #selbar{background:linear-gradient(180deg,rgb(255 255 255 / .15),rgb(255 255 255 / .05)),color-mix(in srgb,var(--bg2) 62%,transparent);-webkit-backdrop-filter:blur(26px) saturate(190%);backdrop-filter:blur(26px) saturate(190%);border:1px solid var(--gline)}
+ /* Now playing */
+ #npPanel{background:linear-gradient(165deg,var(--gl1),var(--gl2));border:1px solid var(--gline);border-radius:24px;box-shadow:inset 0 1px 0 var(--ghi)}
+ #np .tabs button{background:linear-gradient(180deg,var(--gl1),var(--gl2));border:1px solid var(--gline);box-shadow:inset 0 1px 0 var(--ghi)}
+ #np .tabs button.on{background:var(--fg);color:var(--bg)}
+ .np-extra .ib{background:linear-gradient(180deg,var(--gl1),var(--gl2));border:1px solid var(--gline);box-shadow:inset 0 1px 0 var(--ghi)}
+ /* Live TV / Movies */
+ .tvt,.mvc{border-radius:20px;border:1px solid var(--gline);box-shadow:inset 0 1px 0 var(--ghi),var(--gsh)}
+ body[data-mode=tv] .hello.tvh{padding-right:92px}
+ body[data-mode=tv] .tvpill{max-width:calc(100vw - 150px)}
+ .tvpill{background:linear-gradient(180deg,var(--gl1),var(--gl2))!important;border:1px solid var(--gline)!important}
+}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){@media(max-width:860px){.menu,.menu.sheet,.modal,.toast,#selbar,#sform{background:var(--bg2)}}}
+
+/* =====================================================================
+   Speed: less work per frame, smoother scrolling, snappier taps
+   ===================================================================== */
+a,button,.card,.row,.chip,.qt,.tile,.vcard,.tvt,[data-act]{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.row{content-visibility:auto;contain-intrinsic-size:auto 64px}       /* long lists: only the rows near the screen are laid out and painted */
+.card,.vcard,.tvt,.qt{contain:layout paint style}
+.car,.tvcar{contain:layout style;overscroll-behavior-x:contain}
+.hn{contain:paint}
+#view{overscroll-behavior-y:contain}
+img{-webkit-user-drag:none;user-select:none}
+
+@media(max-width:860px){
+ .card,.row{animation-duration:.3s}                                  /* shorter entrance: less to paint while you scroll */
+ .row:nth-child(n+16),.card:nth-child(n+9){animation:none}           /* only what's on the first screen animates in */
+ #view.swiping *{animation:none!important;transition:none!important}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+
+/* ===== phone: the small floating video keeps just three controls ===== */
+@media(max-width:860px){
+ #ytwrap.mini{border-radius:16px;box-shadow:0 12px 34px rgb(0 0 0 / .5),0 0 0 1px rgb(255 255 255 / .16)}
+ #ytwrap.mini #ytov{padding:6px;background:linear-gradient(rgb(0 0 0 / .45),transparent 40%,transparent 60%,rgb(0 0 0 / .35))}
+ #ytwrap.mini #ytov [data-act=np-video],#ytwrap.mini #ytov [data-act=vfs],#ytwrap.mini #ytov .skip{display:none}
+ #ytwrap.mini #ytov button{width:28px;height:28px;background:rgb(20 20 30 / .55);border:1px solid rgb(255 255 255 / .22);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+ #ytwrap.mini #ytov .ic{width:15px;height:15px}
+ #ytwrap.mini .ov-mid{position:absolute;inset:0;margin:0;pointer-events:none}
+ #ytwrap.mini .ov-mid .ov-play{pointer-events:auto;width:44px;height:44px;background:rgb(255 255 255 / .92);color:#111;border:0;box-shadow:0 6px 18px rgb(0 0 0 / .4)}
+ #ytwrap.mini .ov-mid .ov-play .ic{width:22px;height:22px}
+}
+
+/* ---------- laptop / monitor: tidy mini video, pop-out, use the wide screen ---------- */
+.js-pop[hidden]{display:none!important}
+body.popped #ytwrap{opacity:0;pointer-events:none}
+@media(min-width:861px){
+ #ytwrap.mini{border-radius:14px;box-shadow:0 14px 40px rgb(0 0 0 / .5),0 0 0 1px rgb(255 255 255 / .14)}
+ #ytwrap.mini #ytov{padding:8px;background:linear-gradient(rgb(0 0 0 / .5),transparent 38%,transparent 62%,rgb(0 0 0 / .4))}
+ #ytwrap.mini #ytov [data-act=np-video],#ytwrap.mini #ytov [data-act=vfs],#ytwrap.mini #ytov .skip{display:none}
+ #ytwrap.mini #ytov button{width:30px;height:30px;background:rgb(20 20 30 / .6);border:1px solid rgb(255 255 255 / .2);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+ #ytwrap.mini #ytov .ic{width:16px;height:16px}
+ #ytwrap.mini .ov-mid{position:absolute;inset:0;margin:0;pointer-events:none}
+ #ytwrap.mini .ov-mid .ov-play{pointer-events:auto;width:50px;height:50px;background:rgb(255 255 255 / .92);color:#111;border:0;box-shadow:0 6px 18px rgb(0 0 0 / .4)}
+ #ytwrap.mini .ov-mid .ov-play .ic{width:26px;height:26px}
+ .hn{max-width:min(1100px,100%)}
+ body.vmode #npVideo{width:min(100%,960px)}
+}
+@media(min-width:1500px){
+ .np-in{padding:24px 56px}
+ body.vmode #npVideo{width:min(100%,1060px)}
+ .np-l .sk{width:min(100%,1060px)}
 }

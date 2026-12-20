@@ -11,7 +11,8 @@ import { reveal, pageIn, press, flyTo, motionOn, applyColour, animate } from './
 import Sync from './sync.js';
 import { LANGS, mix } from './lang.js';
 import * as TV from './tv.js';
-import './gestures.js';
+import './gestures.js'
+if (P.canPop()) document.querySelectorAll('.js-pop').forEach(b => { b.hidden = false; });
 Views.tv = TV.view;
 Views.movies = TV.moviesView;
 
@@ -62,7 +63,7 @@ function route(refresh) {
   const tok = ++routeTok, el = $('#view'), top = el.scrollTop;
   closeMenu(); closeModal(); S.LISTS = {};
   TV.beforeRoute();   // live TV keeps playing in the mini player while the page changes
-  Lib.selExit();
+  Lib.selExit(); $('#top').classList.toggle('scrolled', false);
   if (name === 'tv' || name === 'movies') setMode('tv');
   else if (VIDEO_ROUTES.includes(name) || (name === 'search' && params.get('f') === 'videos') || (name === 'history' && params.get('k') === 'videos') || (name === 'ytpl' && params.get('v') === '1')) setMode('videos');
   else if (['home', 'liked', 'playlist', 'mix'].includes(name) || (name === 'search' && params.get('f') && params.get('f') !== 'videos') || name === 'history') setMode('songs');
@@ -183,7 +184,9 @@ function shortcuts() {
 /* ---------- one delegated click handler ---------- */
 const ACTIONS = {
   play: P.toggle, next: () => P.next(false), prev: P.prev, shuffle: P.toggleShuffle, repeat: P.cycleRepeat,
-  'np-open': () => P.openNP(), 'np-close': P.closeNP, 'np-lyrics': () => P.openNP('lyrics'), 'np-video': () => P.toggleVideoView(), vfs: () => P.videoFullscreen(), langs: () => langsDialog(), stop: P.stopPlayer, skipb: () => P.seekBy(-10), skipf: () => P.seekBy(10), 'np-queue': () => { P.closeNP(); location.hash = '#/queue'; },
+  'np-open': () => P.openNP(), 'np-close': P.closeNP, 'np-lyrics': () => P.openNP('lyrics'), 'np-video': () => P.toggleVideoView(), vfs: () => P.videoFullscreen(), popout: () => P.popOut(), langs: () => langsDialog(), stop: P.stopPlayer, skipb: () => P.seekBy(-10), skipf: () => P.seekBy(10), 'np-queue': () => { P.closeNP(); location.hash = '#/queue'; },
+  heroplay: () => S.hooks.playList?.(songsOnly(S.history).slice(0, 30), false),
+  heroshuf: () => S.hooks.playList?.(songsOnly(S.likes), true),
   vchannels: () => import('./learn.js').then(m => m.manageChannels(() => S.hooks.refresh())),
   mute: P.toggleMute, newpl: () => Lib.newPlaylist(n => { location.hash = '#/playlist/' + encodeURIComponent(n); setTimeout(() => Lib.addSongsDialog(n), 350); }), impyt: Lib.importYT, export: Lib.exportData, theme: toggleTheme,
   clearhist: () => confirmBox('Clear history?', 'Your play history on this device will be removed.', () => { S.history = []; persist(); route(true); }, 'Clear'),
@@ -298,6 +301,7 @@ document.addEventListener('keydown', e => {
   else if (k === 's') P.toggleShuffle();
   else if (k === 'r') P.cycleRepeat();
   else if (k === 'v') P.toggleVideoView();
+  else if (k === 'o') P.popOut();
   else if (k === 'f' && e.shiftKey) P.videoFullscreen();
   else if (k === 'f') P.isNPOpen() ? P.closeNP() : P.openNP();
   else if (k === 'q') location.hash = '#/queue';

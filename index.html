@@ -79,6 +79,7 @@
       <a class="ib" href="#/queue" data-ic="queue" title="Queue (Q)"></a>
       <button class="ib js-speed" data-act="speed" data-ic="speed" title="Playback speed"></button>
       <button class="ib js-sleep" data-act="sleep" data-ic="timer" title="Sleep timer"></button>
+      <button class="ib js-pop" data-act="popout" data-ic="pip" title="Pop out window (P)" hidden></button>
       <button class="ib js-mute" data-act="mute" data-ic="vol" title="Mute (M)"></button>
       <input id="vol" class="rng" type="range" min="0" max="100" value="80" aria-label="Volume">
       <button class="ib" data-act="np-open" data-ic="expand" title="Full screen (F)"></button>
@@ -122,6 +123,7 @@
           <button class="ib js-mute" data-act="mute" data-ic="vol" title="Mute"></button>
           <button class="ib" data-act="np-queue" data-ic="queue" title="Queue"></button>
           <button class="ib" data-act="pladd-cur" data-ic="pladd" title="Save to playlist (A)"></button>
+          <button class="ib js-pop" data-act="popout" data-ic="pip" title="Pop out window" hidden></button>
           <button class="ib js-vfs" data-act="vfs" data-ic="fs" title="Full screen (Shift+F)"></button>
         </div>
       </div>
@@ -139,6 +141,7 @@
       <button data-act="np-open" data-ic="expand" title="Open full player"></button>
       <span class="grow"></span>
       <button data-act="np-video" data-ic="headph" title="Audio only (V)"></button>
+      <button data-act="popout" data-ic="pip" class="js-pop" title="Pop out (always on top)" hidden></button>
       <button data-act="vfs" data-ic="fs" class="js-vfs" title="Full screen (Shift+F)"></button>
       <button data-act="stop" data-ic="close" title="Close video (X)" class="ov-x"></button>
     </div>

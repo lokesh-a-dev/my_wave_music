@@ -308,7 +308,7 @@ export function placeVideo() {
   if (full) { r = { left: 0, top: 0, width: innerWidth, height: innerHeight }; cls = 'full'; }
   else if (npOpen && videoView()) { r = $('#npVideo').getBoundingClientRect(); cls = 'over'; }
   else if (videoView() && !npOpen) {
-    const W = innerWidth <= 860 ? 176 : 240, H = Math.round(W * 9 / 16), b = $('#bar').getBoundingClientRect();
+    const W = innerWidth <= 860 ? 192 : innerWidth >= 1500 ? 380 : 320, H = Math.round(W * 9 / 16), b = $('#bar').getBoundingClientRect();
     r = { left: innerWidth - W - 12, top: b.top - H - 12, width: W, height: H }; cls = 'mini';
   } else {
     const b = $('#bar').getBoundingClientRect();
@@ -403,6 +403,47 @@ export function stopPlayer() {
     syncUI(); placeVideo(); markCurrent(); lastPct = -1; setSeekUI((S.cur.dur && resumeAt / S.cur.dur) || 0);
     tcs.forEach(e => e.textContent = fmt(resumeAt)); if (snap.wasPlaying) toggle(); saveLast();
   } });
+}
+
+
+/* ---------- pop-out window (real picture-in-picture for computers) ----------
+   Chrome / Edge 116+ can open a small always-on-top window. It gets its own YouTube player (official embed, its own controls);
+   the main one pauses meanwhile, and when the window closes the song carries on from where the window stopped. */
+let pip = null;
+export const canPop = () => !!window.documentPictureInPicture;
+export async function popOut() {
+  if (!S.cur) return toast('Play something first');
+  if (pip) { pip.focus?.(); return; }
+  if (!canPop()) return toast('Pop-out needs Chrome or Edge on a computer');
+  const tr = S.cur, t0 = Math.floor(curTime() || 0), wasPlaying = playing;
+  let win;
+  try { win = await window.documentPictureInPicture.requestWindow({ width: 480, height: 300 }); } catch (e) { return toast('Could not open the pop-out window'); }
+  pip = win; let last = t0, ended = false;
+  win.document.title = tr.title;
+  const st = win.document.createElement('style');
+  st.textContent = 'html,body{margin:0;height:100%;background:#000;overflow:hidden}iframe{position:fixed;inset:0;width:100%;height:100%;border:0}';
+  win.document.head.append(st);
+  const f = win.document.createElement('iframe');
+  f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen'; f.allowFullscreen = true;
+  f.src = `https://www.youtube.com/embed/${encodeURIComponent(tr.id)}?autoplay=1&start=${t0}&enablejsapi=1&playsinline=1&rel=0&origin=${encodeURIComponent(location.origin)}`;
+  win.document.body.append(f);
+  f.addEventListener('load', () => { try { f.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1 }), '*'); } catch { /* closed */ } });
+  win.addEventListener('message', e => {
+    if (e.source !== f.contentWindow) return; let d; try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch { return; }
+    const i = d?.info; if (!i) return;
+    if (typeof i.currentTime === 'number') last = i.currentTime;
+    if (i.playerState === 0) ended = true;
+  });
+  /* the main player stays silent while the window plays */
+  userPaused = true; if (ytReady) { try { yt.pauseVideo(); } catch { /* not ready */ } }
+  document.body.classList.add('popped'); toast('Playing in a pop-out window');
+  win.addEventListener('pagehide', () => {
+    pip = null; document.body.classList.remove('popped');
+    if (S.cur !== tr) return;
+    if (ended) { userPaused = false; next(true); return; }
+    if (ytReady) { try { yt.seekTo(last, true); } catch { /* not ready */ } }
+    if (wasPlaying) { userPaused = false; S.hooks.ytStarting?.(); try { yt.playVideo(); } catch { /* not ready */ } }
+  });
 }
 
 /* ---------- mini video: tap for controls, swipe sideways to close ---------- */
