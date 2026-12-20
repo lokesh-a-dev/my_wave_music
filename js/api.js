@@ -25,23 +25,34 @@ async function cached(k, fn) {
   inflight.set(k, job); return job;
 }
 
+/* Several API keys: use the first one that isn't used up today. A key that runs out of quota
+   (or is rejected) is skipped until YouTube's daily reset at midnight Pacific time. */
+const KEYS = [...new Set([...(CFG.ytKeys || []), CFG.ytKey].filter(Boolean))];
+const ptDay = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+const spent = LS.get('keyspent', {});            // key -> Pacific day it ran out
+const usable = () => KEYS.filter(k => spent[k] !== ptDay());
+const markSpent = k => { spent[k] = ptDay(); LS.set('keyspent', spent); };
+
 async function api(ep, params) {
-  if (!CFG.ytKey) throw new Error('NOKEY');
-  let r;
-  try { r = await fetch(`https://www.googleapis.com/youtube/v3/${ep}?` + new URLSearchParams({ ...params, key: CFG.ytKey })); }
-  catch { throw new Error('OFFLINE'); }
-  const j = await r.json().catch(() => ({}));
-  if (j.error) {
-    const reason = j.error.errors?.[0]?.reason || '';
-    if (/quota|rateLimit/i.test(reason)) throw new Error('QUOTA');
-    if (/key/i.test(j.error.message || '')) throw new Error('BADKEY');
-    throw new Error(j.error.message || 'YouTube error');
+  if (!KEYS.length) throw new Error('NOKEY');
+  let last = new Error('QUOTA');
+  for (const key of usable()) {
+    let r;
+    try { r = await fetch(`https://www.googleapis.com/youtube/v3/${ep}?` + new URLSearchParams({ ...params, key })); }
+    catch { throw new Error('OFFLINE'); }
+    const j = await r.json().catch(() => ({}));
+    if (!j.error) return j;
+    const reason = j.error.errors?.[0]?.reason || '', msg = j.error.message || '';
+    if (/quota|dailyLimit/i.test(reason)) { markSpent(key); last = new Error('QUOTA'); continue; }      // used up today: try the next key
+    if (/rateLimit/i.test(reason)) { last = new Error('QUOTA'); continue; }                            // short burst limit: just try the next key
+    if (/keyInvalid|referer|forbidden|accessNotConfigured/i.test(reason) || /api key/i.test(msg)) { markSpent(key); last = new Error('BADKEY'); continue; }
+    throw new Error(msg || 'YouTube error');
   }
-  return j;
+  throw last;
 }
 export const errMsg = e => ({
   NOKEY: 'No YouTube API key found in config.js.',
-  QUOTA: 'Today’s free YouTube quota is used up (it resets daily, midnight Pacific time). Songs you already searched still work.',
+  QUOTA: 'Today’s free YouTube quota is used up on all your API keys (it resets daily, midnight Pacific time). Songs you already searched still work.',
   BADKEY: 'The YouTube API key was rejected. Check config.js.',
   OFFLINE: 'You look offline. Check your connection.',
 }[e.message] || e.message);
