@@ -35,9 +35,36 @@ const VIDEO_ROUTES = ['videos', 'likedv', 'later'];
 function setMode(m) {
   if (S.mode === m && document.body.dataset.mode === m) return;
   S.mode = m; document.body.dataset.mode = m;
-  $('#gq').placeholder = m === 'tv' ? 'Find a TV channel' : m === 'videos' ? 'Search videos on YouTube' : 'Search songs, artists, albums';
-  moveInd($('#modesw'), $(`#modesw a[data-m="${m}"]`));
+  $('#gq').placeholder = { tv: 'Find a TV channel', videos: 'Search videos on YouTube', anime: 'Search anime' }[m] || 'Search songs, artists, albums';
 }
+/* Music (Songs / Videos) and Watch (TV / Movies) are one tab each with a small dropdown; Anime is its own tab. */
+const SUBS = { music: [['songs', 'Songs', '#/home', 'headph'], ['videos', 'Videos', '#/videos', 'video']], watch: [['tv', 'Live TV', '#/tv', 'tv'], ['movies', 'Movies', '#/movies', 'movie']] };
+const lastSub = { music: LS.get('subm', 'songs'), watch: LS.get('subw', 'tv') };
+const grpOf = () => S.mode === 'anime' ? 'anime' : S.mode === 'tv' ? 'watch' : 'music';
+let navSig = '', navGrp = '';
+function navGroups(name) {
+  const g = grpOf();
+  if (g === 'music') lastSub.music = S.mode === 'videos' ? 'videos' : 'songs';
+  if (g === 'watch' && name) lastSub.watch = name === 'movies' ? 'movies' : 'tv';
+  const sig = lastSub.music + '|' + lastSub.watch;
+  if (sig !== navSig) {   // labels / icons only change when you switch Songs↔Videos or TV↔Movies
+    navSig = sig; LS.set('subm', lastSub.music); LS.set('subw', lastSub.watch);
+    for (const k of ['music', 'watch']) {
+      const s = SUBS[k].find(x => x[0] === lastSub[k]);
+      $$(`[data-grp="${k}"]`).forEach(a => { a.setAttribute('href', s[2]); $('.gl', a).textContent = s[1] === 'Live TV' ? 'TV' : s[1]; $('.gi', a).innerHTML = ic(s[3]); });
+    }
+    $$('[data-grp="anime"] .gi').forEach(x => { x.innerHTML = ic('anime'); });
+  }
+  if (g !== navGrp) { navGrp = g; $$('#modesw a').forEach(a => a.classList.toggle('on', a.dataset.grp === g)); moveInd($('#modesw'), $(`#modesw a[data-grp="${g}"]`)); }
+}
+document.addEventListener('click', e => {   // tapping the tab you are already on (or its arrow) opens the dropdown
+  const a = e.target.closest('#modesw a[data-grp],#tabs a[data-grp]'); if (!a || a.dataset.grp === 'anime') return;
+  const g = a.dataset.grp;
+  if (grpOf() === g || e.target.closest('.gc')) {
+    e.preventDefault(); e.stopPropagation(); buzz(6);
+    openMenu(a, SUBS[g].map(([k, n, href, icon]) => ({ label: n, icon, cur: lastSub[g] === k, fn: () => { location.hash = href; } })), { title: g === 'music' ? 'Music' : 'Watch', sub: 'Switch' });
+  }
+}, true);
 /** Slide a pill indicator under the active segment. */
 const lastInd = new WeakMap();
 function moveInd(wrap, on) {
@@ -64,10 +91,12 @@ function route(refresh) {
   closeMenu(); closeModal(); S.LISTS = {};
   TV.beforeRoute();   // live TV keeps playing in the mini player while the page changes
   Lib.selExit(); $('#top').classList.toggle('scrolled', false);
-  if (name === 'tv' || name === 'movies') setMode('tv');
+  if (name === 'anime') setMode('anime');
+  else if (name === 'tv' || name === 'movies') setMode('tv');
   else if (VIDEO_ROUTES.includes(name) || (name === 'search' && params.get('f') === 'videos') || (name === 'history' && params.get('k') === 'videos') || (name === 'ytpl' && params.get('v') === '1')) setMode('videos');
   else if (['home', 'liked', 'playlist', 'mix'].includes(name) || (name === 'search' && params.get('f') && params.get('f') !== 'videos') || name === 'history') setMode('songs');
-  const group = { liked: 'library', likedv: 'library', later: 'library', playlist: 'library', history: 'library', ytpl: 'library', mix: 'home' }[name] || name;
+  navGroups(name);
+  const group = { videos: 'home', movies: 'tv', liked: 'library', likedv: 'library', later: 'library', playlist: 'library', history: 'library', ytpl: 'library', mix: 'home' }[name] || name;
   $$('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === group));
   if (name !== 'search') { $('#gq').value = ''; $('#gqx').hidden = true; } else if (arg) { $('#gq').value = arg; $('#gqx').hidden = false; }
   if (name !== 'search') segLast = null;
@@ -184,7 +213,7 @@ function shortcuts() {
 /* ---------- one delegated click handler ---------- */
 const ACTIONS = {
   play: P.toggle, next: () => P.next(false), prev: P.prev, shuffle: P.toggleShuffle, repeat: P.cycleRepeat,
-  'np-open': () => P.openNP(), 'np-close': P.closeNP, 'np-lyrics': () => P.openNP('lyrics'), 'np-video': () => P.toggleVideoView(), vfs: () => P.videoFullscreen(), popout: () => P.popOut(), langs: () => langsDialog(), stop: P.stopPlayer, skipb: () => P.seekBy(-10), skipf: () => P.seekBy(10), 'np-queue': () => { P.closeNP(); location.hash = '#/queue'; },
+  refresh: () => S.hooks.refresh(), 'np-open': () => P.openNP(), 'np-close': P.closeNP, 'np-lyrics': () => P.openNP('lyrics'), 'np-video': () => P.toggleVideoView(), vfs: () => P.videoFullscreen(), popout: () => P.popOut(), langs: () => langsDialog(), stop: P.stopPlayer, skipb: () => P.seekBy(-10), skipf: () => P.seekBy(10), 'np-queue': () => { P.closeNP(); location.hash = '#/queue'; },
   heroplay: () => S.hooks.playList?.(songsOnly(S.history).slice(0, 30), false),
   heroshuf: () => S.hooks.playList?.(songsOnly(S.likes), true),
   vchannels: () => import('./learn.js').then(m => m.manageChannels(() => S.hooks.refresh())),
@@ -306,7 +335,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'f') P.isNPOpen() ? P.closeNP() : P.openNP();
   else if (k === 'q') location.hash = '#/queue';
   else if (k === 'a') { if (S.cur) Lib.pickPlaylist(S.cur); }
-  else if (k === 'g') location.hash = { songs: '#/videos', videos: '#/tv', tv: '#/home' }[S.mode] || '#/home';
+  else if (k === 'g') location.hash = { songs: '#/videos', videos: '#/tv', tv: '#/anime', anime: '#/home' }[S.mode] || '#/home';
   else if (k === '/') { e.preventDefault(); $('#gq').focus(); }
   else if (k === '?') shortcuts();
 });
@@ -316,6 +345,7 @@ let sel = -1;
 const hideSugg = () => { $('#sugg').classList.remove('show'); sel = -1; };
 function doSearch(q) {
   q = q.trim(); if (!q) return; hideSugg(); $('#gq').blur();
+  if (S.mode === 'anime') { location.hash = '#/anime?q=' + encodeURIComponent(q); return; }
   if (S.mode === 'tv') { location.hash = '#/tv?q=' + encodeURIComponent(q); return; }   // TV mode: find a channel, no YouTube search
   const cur = new URLSearchParams(location.hash.split('?')[1] || '').get('f');
   const f = location.hash.startsWith('#/search/') && cur ? cur : (S.mode === 'videos' ? 'videos' : '');
@@ -323,7 +353,7 @@ function doSearch(q) {
 }
 const showSugg = debounce(async () => {
   const q = $('#gq').value.trim(); let items, recent = false;
-  if (S.mode === 'tv') return hideSugg();
+  if (S.mode === 'tv' || S.mode === 'anime') return hideSugg();
   if (!q) { items = S.recent.slice(0, 6); recent = true; }
   else { const s = await suggest(q); items = s.length ? s : S.recent.filter(r => r.toLowerCase().includes(q.toLowerCase())).slice(0, 6); }
   if (document.activeElement !== $('#gq') || !items.length) return hideSugg();
@@ -389,9 +419,9 @@ addEventListener('offline', () => toast('You’re offline. Saved lists still wor
 addEventListener('online', () => toast('Back online'));
 
 /* ---------- boot ---------- */
-hydrate(); applyTheme(); renderSide(); P.restoreLast(); setMode(location.hash.startsWith('#/videos') ? 'videos' : 'songs'); route(); Sync.init();
-requestAnimationFrame(() => moveInd($('#modesw'), $(`#modesw a[data-m="${S.mode}"]`)));
-addEventListener('resize', debounce(() => { lastInd.delete($('#modesw')); moveInd($('#modesw'), $(`#modesw a[data-m="${S.mode}"]`)); }, 100));
+hydrate(); applyTheme(); renderSide(); P.restoreLast(); setMode(location.hash.startsWith('#/videos') ? 'videos' : location.hash.startsWith('#/anime') ? 'anime' : 'songs'); route(); Sync.init();
+requestAnimationFrame(() => navGroups());
+addEventListener('resize', debounce(() => { lastInd.delete($('#modesw')); navGroups(); }, 100));
 /* Updates: check for a new version on start, when you come back to the app and every 30 min.
    When one is installed, reload once so old and new files never mix (but not in the middle of a song or TV). */
 if ('serviceWorker' in navigator) {

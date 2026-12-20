@@ -8,6 +8,7 @@ import { row, vcard, rowsHtml, carHtml, vgridHtml, vcarHtml, skel, mosaic, total
 import { moveQueue } from './player.js';
 import { TOPICS, channels, feed } from './learn.js';
 import { dailyMixes, mixById } from './mixes.js';
+import * as Anime from './anime.js';
 import { LANGS, langSearch, langOpt, keep, isExplicit, inLang, mix, mixSeq, weave, artistLang, mixLabel } from './lang.js';
 
 const cover = (cls, bg, icon) => `<div class="${cls}" style="background:${bg}">${ic(icon)}</div>`;
@@ -17,6 +18,7 @@ let sortables = [];
 const killSortables = () => { sortables.forEach(s => s.destroy()); sortables = []; };
 
 export const Views = {
+  anime: (el, tok, arg, params) => Anime.view(el, tok, arg, params),
   /* ---------------- SONGS HOME ----------------
      Rows follow your music languages + favourite artists, nothing explicit (SafeSearch strict + title filter),
      and the page keeps loading more rows from YouTube playlists as you scroll. */

@@ -3,12 +3,15 @@
      your finger and the glass tab highlight slides with it.
    - On an inner page (a playlist, a mix…), swipe right to go back.
    Horizontal scrollers (carousels, chips, sliders), the TV player and text boxes keep their own swipes. */
-const TABS = ['home', 'videos', 'tv', 'movies', 'search', 'library'];
+const TABS = ['home', 'tv', 'anime', 'search', 'library'];
+const GROUP = { videos: 'home', movies: 'tv' };   // Videos lives under the Music tab, Movies under Watch
+const innerAnime = () => /^#\/anime\/\d/.test(location.hash);
+const hrefOf = k => tabsEl()?.querySelectorAll('a[data-nav]')[k]?.getAttribute('href') || '#/' + TABS[k];
 const phone = () => matchMedia('(max-width: 860px)').matches;
 const view = () => document.getElementById('view');
 const tabsEl = () => document.getElementById('tabs');
-const routeName = () => (location.hash.slice(2) || 'home').split(/[/?]/)[0] || 'home';
-const tabIndex = () => { const i = TABS.indexOf(routeName()); if (i >= 0) return i; const on = tabsEl()?.querySelector('a.on'); return on ? TABS.indexOf(on.dataset.nav) : -1; };
+const routeName = () => { const n = (location.hash.slice(2) || 'home').split(/[/?]/)[0] || 'home'; return GROUP[n] || n; };
+const tabIndex = () => { const i = innerAnime() ? -1 : TABS.indexOf(routeName()); if (i >= 0) return i; const on = tabsEl()?.querySelector('a.on'); return on ? TABS.indexOf(on.dataset.nav) : -1; };
 
 let ind = null;
 function indicator() {
@@ -49,7 +52,7 @@ document.addEventListener('touchstart', e => {
   if (!phone() || e.touches.length !== 1 || document.body.classList.contains('selmode') || document.body.classList.contains('np-on') || document.body.classList.contains('tvland') || document.body.classList.contains('vfull')) return;
   const v = view(); if (!v || !v.contains(e.target) || ownSwipe(e.target)) return;
   const p = e.touches[0]; x0 = p.clientX; y0 = p.clientY; t0 = Date.now(); dx = 0;
-  from = TABS.indexOf(routeName()); inner = from < 0;
+  from = TABS.indexOf(routeName()); inner = from < 0 || innerAnime();
   mode = 'maybe';
 }, { passive: true });
 document.addEventListener('touchmove', e => {
@@ -88,7 +91,7 @@ function finish() {
   navigator.vibrate?.(8);
   setTimeout(() => {
     v.style.transition = 'none'; v.style.transform = `translateX(${dir * w * 0.35}px)`;
-    if (inner) history.back(); else location.hash = '#/' + TABS[from + dir];
+    if (inner) history.back(); else location.hash = hrefOf(from + dir);
     requestAnimationFrame(() => requestAnimationFrame(() => {
       v.style.transition = 'transform .38s cubic-bezier(.2,.9,.25,1), opacity .3s'; v.style.transform = ''; v.style.opacity = '';
       v.classList.remove('swiping');
@@ -121,7 +124,7 @@ function finish() {
     if (!moved) return;
     const k = Math.round(idx(e.clientX)); navigator.vibrate?.(8);
     placeInd(k);   // springs into place
-    if (k !== TABS.indexOf(routeName())) location.hash = '#/' + TABS[k];
+    if (k !== TABS.indexOf(routeName())) location.hash = hrefOf(k);
     suppress = Date.now();
   };
   let suppress = 0;

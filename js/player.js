@@ -46,6 +46,11 @@ window.onYouTubeIframeAPIReady = () => {
         if ('mediaSession' in navigator) navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
       },
       onError: () => {
+        if (S.cur?.anime) {   // anime episodes: Muse Asia licenses by country, so don't skip through the whole season
+          document.dispatchEvent(new CustomEvent('yterr', { detail: S.cur }));
+          toast('This episode is not available in your country. Try the other language, or use the official services listed below the episodes.');
+          return;
+        }
         ytFails++;
         if (ytFails <= 3) { toast('Can’t play this one here, skipping'); next(true, true); }
         else { ytFails = 0; toast('Several tracks failed. Try another search.'); }
@@ -484,6 +489,7 @@ let sortable = null;
 export function renderNPPanel(tab) {
   if (tab) npTab = tab;
   $$('#np .tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === npTab));
+  $('#np').classList.toggle('lyr-on', npTab === 'lyrics');   // phones: lyrics get the whole screen
   const p = $('#npPanel'); sortable?.destroy(); sortable = null;
   if (npTab === 'next') {
     const up = S.queue.slice(S.idx + 1, S.idx + 61);
@@ -578,7 +584,7 @@ function syncLyrics(time, force) {
   if (i === lyrOn && !force) return; lyrOn = i;
   $$('#npPanel .lyr.sync p').forEach((el, k) => { el.classList.toggle('on', k === i); el.classList.toggle('past', k < i); });
   const el = $(`#npPanel p[data-li="${Math.max(i, 0)}"]`);
-  if (el && (force || Date.now() - lyrUserScroll > 3000)) { const p = $('#npPanel'); p.scrollTo({ top: el.offsetTop - p.clientHeight / 2 + el.offsetHeight / 2, behavior: force ? 'auto' : 'smooth' }); }
+  if (el && (force || Date.now() - lyrUserScroll > 3000)) { const p = $('#npPanel'), y = el.getBoundingClientRect().top - p.getBoundingClientRect().top + p.scrollTop; p.scrollTo({ top: Math.max(0, y - p.clientHeight / 2 + el.offsetHeight / 2), behavior: force ? 'auto' : 'smooth' }); }
 }
 $('#npPanel').addEventListener('click', e => {
   const o = e.target.closest('[data-lyroff]');

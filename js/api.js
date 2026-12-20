@@ -204,3 +204,16 @@ export function suggest(q) {
     document.head.appendChild(s);
   });
 }
+
+/** Every playlist of a channel as [id, title, itemCount] (1 unit per 50, kept 3 days). Used to find a series' episodes. */
+export async function channelPlaylists(chId) {
+  return cached(`cpl|${chId}`, async () => {
+    const out = []; let tok = '';
+    for (let n = 0; n < 20; n++) {
+      const j = await api('playlists', { part: 'snippet,contentDetails', channelId: chId, maxResults: 50, fields: 'nextPageToken,items(id,snippet/title,contentDetails/itemCount)', ...(tok && { pageToken: tok }) });
+      for (const p of j.items || []) if (p.contentDetails?.itemCount > 0) out.push([p.id, dec(p.snippet.title), p.contentDetails.itemCount]);
+      tok = j.nextPageToken; if (!tok) break;
+    }
+    return out;
+  }, { days: 3 });
+}

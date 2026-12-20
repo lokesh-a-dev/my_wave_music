@@ -22,14 +22,13 @@
 <div id="app">
   <aside id="side">
     <a class="logo" href="#/home"><svg viewBox="0 0 24 24"><path d="M3 12h2v0M6 8v8M10 4v16M14 7v10M18 9v6M21 11v2" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg><b>Wave</b></a>
-    <nav id="modesw" class="modesw" aria-label="Songs, videos or TV">
+    <nav id="modesw" class="modesw" aria-label="Music, TV and movies, or anime">
       <i class="seg-ind"></i>
-      <a href="#/home" data-m="songs" data-nav="home"><i data-ic="headph"></i>Songs</a>
-      <a href="#/videos" data-m="videos" data-nav="videos"><i data-ic="video"></i>Videos</a>
-      <a href="#/tv" data-m="tv" data-nav="tv"><i data-ic="tv"></i>TV</a>
+      <a href="#/home" data-grp="music"><span class="gi"></span><span class="gl">Songs</span><i class="gc" data-ic="chd"></i></a>
+      <a href="#/tv" data-grp="watch"><span class="gi"></span><span class="gl">TV</span><i class="gc" data-ic="chd"></i></a>
+      <a href="#/anime" data-grp="anime"><span class="gi"></span><span class="gl">Anime</span></a>
     </nav>
     <nav class="snav">
-      <a href="#/movies" data-nav="movies"><i data-ic="movie"></i>Movies</a>
       <a href="#/search" data-nav="search"><i data-ic="search"></i>Search</a>
       <a href="#/queue" data-nav="queue"><i data-ic="queue"></i>Queue</a>
     </nav>
@@ -89,12 +88,11 @@
   </footer>
 
   <nav id="tabs">
-    <a href="#/home" data-nav="home"><i data-ic="headph"></i><span>Songs</span></a>
-    <a href="#/videos" data-nav="videos"><i data-ic="video"></i><span>Videos</span></a>
-    <a href="#/tv" data-nav="tv"><i data-ic="tv"></i><span>TV</span></a>
-    <a href="#/movies" data-nav="movies"><i data-ic="movie"></i><span>Movies</span></a>
-    <a href="#/search" data-nav="search"><i data-ic="search"></i><span>Search</span></a>
-    <a href="#/library" data-nav="library"><i data-ic="library"></i><span>Library</span></a>
+    <a href="#/home" data-nav="home" data-grp="music"><span class="gi"></span><span class="tl"><span class="gl">Songs</span><i class="gc" data-ic="chd"></i></span></a>
+    <a href="#/tv" data-nav="tv" data-grp="watch"><span class="gi"></span><span class="tl"><span class="gl">TV</span><i class="gc" data-ic="chd"></i></span></a>
+    <a href="#/anime" data-nav="anime" data-grp="anime"><span class="gi"></span><span class="tl"><span class="gl">Anime</span></span></a>
+    <a href="#/search" data-nav="search"><i data-ic="search"></i><span class="tl">Search</span></a>
+    <a href="#/library" data-nav="library"><i data-ic="library"></i><span class="tl">Library</span></a>
   </nav>
 </div>
 

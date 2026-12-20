@@ -9,7 +9,7 @@ import { toast, modal, closeModal, confirmBox } from './ui.js';
 
 const GH = 'https://api.github.com', DESC = 'Wave music app sync (private)', FILE = 'wave-sync.json';
 const PREF_KEYS = ['langs', 'weights', 'artists', 'lastpl', 'plsort', 'vchoff', 'vchadd', 'theme', 'autoplay', 'dynamic'];
-const LS_KEYS = ['tvfav', 'mvrem'];   // TV favourites, movie reminders (kept by tv.js in localStorage)
+const LS_KEYS = ['tvfav', 'mvrem', 'alist', 'aprog'];   // TV favourites, movie reminders (kept by tv.js in localStorage)
 let cfg = LS.get('gsync', null);       // { token, id, login, at: last synced snapshot time }
 let timer = 0, busy = false, pending = false;
 
