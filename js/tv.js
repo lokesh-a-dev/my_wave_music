@@ -294,7 +294,7 @@ function buildBox() {
   if (box) return;
   box = document.createElement('div'); box.id = 'tvbox'; box.className = 'tvbox';
   box.innerHTML = `<video id="tvv" playsinline preload="none" disablepictureinpicture="false"></video>
-    <div class="tvaud"></div><div class="tvspin"><i></i></div>
+    <div class="tvaud"></div><div class="tvcap" hidden aria-live="off"><span></span></div><div class="tvspin"><i></i></div>
     <div class="tverr" hidden><b class="tverr-t">This channel isn’t working right now</b><span class="tverr-s"></span>
       <div><button class="btn sm sec" data-tv="retry">${ic('refresh')}Retry</button><button class="btn sm" data-tv="next">Next channel${ic('cr')}</button></div></div>
     <div class="tvov">
@@ -322,9 +322,12 @@ function buildBox() {
   video.addEventListener('pause', () => { setPP(); if (!userPaused && document.hidden && Date.now() - hiddenAt < 3000 && cur) setTimeout(() => { if (!userPaused && cur) video.play().catch(() => {}); }, 300); });
   video.addEventListener('play', setPP);
   video.textTracks.addEventListener?.('addtrack', () => setTimeout(applyCaptions, 50));
+  video.textTracks.addEventListener?.('removetrack', () => setTimeout(applyCaptions, 50));
+  video.textTracks.addEventListener?.('change', () => { if (!capGuard) setTimeout(applyCaptions, 0); });   // something else changed a mode: put ours back
   video.addEventListener('volumechange', () => { setIc('[data-tv="mute"]', video.muted || !video.volume ? 'mute' : 'vol'); });
   video.addEventListener('error', () => { if (cur && !hls) failStream('The stream stopped.'); });
   box.addEventListener('click', onBoxClick);
+  box.addEventListener('contextmenu', e => { const c = e.target.closest('[data-tv="cc"]'); if (c) { e.preventDefault(); captionSizeMenu(c); } });
   box.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') pokeOv(); });
   $('.tv-vol', box).addEventListener('input', e => { video.volume = e.target.value / 100; video.muted = false; LS.set('tvvol', +e.target.value); });
   gestures();
@@ -353,22 +356,48 @@ function onBoxClick(e) {
   else if (a === 'listen') toggleListen();
   else if (a === 'cc') toggleCaptions();
 }
-/* ---------- captions: the closed captions inside the stream (CEA-608/708) or its subtitle tracks ---------- */
+/* ---------- captions: the closed captions inside the stream (CEA-608/708) or its subtitle tracks ----------
+   Wave draws them itself (the browser's own captions sit under the controls and don't scale with the player):
+   the chosen track is kept "hidden" so its cues still arrive, and each cue change is written into .tvcap. */
+const CAP_SIZE = { s: 0.8, m: 1, l: 1.3 };
+let capTrack = null, capGuard = false;
 const capTracks = () => (video ? [...video.textTracks].filter(t => t.kind === 'captions' || t.kind === 'subtitles') : []);
+const pickTrack = ts => ts.find(t => /^en|english/i.test(t.language || '') && /english|^en|cc1|caption/i.test(t.label || 'en')) || ts.find(t => /^en/i.test(t.language || '')) || ts[0] || null;
+function cueText(c) {   // plain text: no <i>/<b>/{\an8} tags, no stray spaces
+  return (c.text || '').replace(/<[^>]*>/g, '').replace(/\{[^}]*\}/g, '').replace(/&nbsp;/g, ' ').replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').trim();
+}
+function drawCap() {
+  const el = box && $('.tvcap', box); if (!el) return;
+  const txt = prefs.cap && capTrack?.activeCues ? [...capTrack.activeCues].map(cueText).filter(Boolean).join('\n') : '';
+  const sp = el.firstElementChild;
+  if (sp.textContent !== txt) sp.textContent = txt;
+  el.hidden = !txt;
+}
 function applyCaptions() {
-  if (!video) return;
-  const ts = capTracks(), pick = ts.find(t => /^en|english/i.test(t.language || t.label)) || ts[0];
-  ts.forEach(t => { t.mode = prefs.cap && t === pick ? 'showing' : 'disabled'; });
-  if (hls?.subtitleTracks?.length) {
-    const i = hls.subtitleTracks.findIndex(t => /^en/i.test(t.lang || '') || /english/i.test(t.name || ''));
-    hls.subtitleTrack = prefs.cap ? Math.max(0, i) : -1; hls.subtitleDisplay = !!prefs.cap;
-  }
-  const b = box && $('[data-tv="cc"]', box); if (b) { b.classList.toggle('on', !!prefs.cap); b.classList.toggle('none', !ts.length && !hls?.subtitleTracks?.length); }
+  if (!video || capGuard) return;
+  capGuard = true;
+  try {
+    if (hls?.subtitleTracks?.length) {   // subtitle playlists: let hls.js load the English one, never draw it itself
+      const i = hls.subtitleTracks.findIndex(t => /^en/i.test(t.lang || '') || /english/i.test(t.name || ''));
+      hls.subtitleDisplay = false;
+      const want = prefs.cap ? Math.max(0, i) : -1;
+      if (hls.subtitleTrack !== want) hls.subtitleTrack = want;
+    }
+    const ts = capTracks(), pick = prefs.cap ? pickTrack(ts) : null;
+    for (const t of ts) { const m = t === pick ? 'hidden' : 'disabled'; if (t.mode !== m) t.mode = m; }
+    if (capTrack !== pick) { capTrack?.removeEventListener('cuechange', drawCap); capTrack = pick; capTrack?.addEventListener('cuechange', drawCap); }
+    const b = $('[data-tv="cc"]', box);
+    if (b) { b.classList.toggle('on', !!prefs.cap); b.classList.toggle('none', !ts.length); b.title = !ts.length ? 'Captions (this channel isn’t sending any)' : `Captions${prefs.cap ? ' on' : ' off'} (C)`; }
+    box?.style.setProperty('--cs', CAP_SIZE[prefs.capsize || 'm']);
+  } finally { capGuard = false; }
+  drawCap();
 }
 export function toggleCaptions() {
   prefs.cap = !prefs.cap; saveP(); applyCaptions();
-  const has = capTracks().length || hls?.subtitleTracks?.length;
-  toast(prefs.cap ? (has ? 'Captions on' : 'Captions on: this channel isn’t sending any right now, they’ll show when it does') : 'Captions off');
+  toast(prefs.cap ? (capTracks().length ? 'Captions on' : 'Captions on: this channel isn’t sending any right now, they’ll show when it does') : 'Captions off');
+}
+function captionSizeMenu(anchor) {
+  openMenu(anchor, [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']].map(([k, n]) => ({ label: n, cur: (prefs.capsize || 'm') === k, fn: () => { prefs.capsize = k; saveP(); applyCaptions(); toast(`Caption size: ${n}`); } })), { title: 'Caption size' });
 }
 /** Listen only: hide the picture and drop to the lowest quality (saves data and battery, e.g. with the screen off). */
 let listening = false;
@@ -408,9 +437,10 @@ export async function start(ch, list, si = 0, retry = false) {
   const Hls = await loadHls(); if (my !== tok) return;
   const nativeOk = !!video.canPlayType('application/vnd.apple.mpegurl');
   if (Hls?.isSupported()) {
-    hls = new Hls({ enableWorker: true, lowLatencyMode: false, capLevelToPlayerSize: true, maxBufferLength: 24, backBufferLength: 20,
+    hls = new Hls({ enableCEA708Captions: true, subtitleDisplay: false, enableWorker: true, lowLatencyMode: false, capLevelToPlayerSize: true, maxBufferLength: 24, backBufferLength: 20,
       manifestLoadingMaxRetry: 1, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3, startLevel: -1 });
     hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, applyCaptions);
+    hls.on(Hls.Events.SUBTITLE_TRACK_SWITCH, () => setTimeout(applyCaptions, 0));
     hls.on(Hls.Events.MANIFEST_PARSED, () => { if (my !== tok) return; applyQuality(); applyCaptions(); video.play().catch(autoplayBlocked); });
     hls.on(Hls.Events.ERROR, (_e, d) => {
       if (my !== tok || !d.fatal) return;
@@ -425,6 +455,8 @@ export async function start(ch, list, si = 0, retry = false) {
 }
 function autoplayBlocked(e) { if (e?.name === 'NotAllowedError') { box.classList.remove('wait'); setPP(); pokeOv(); } }
 function teardown() {
+  capTrack?.removeEventListener('cuechange', drawCap); capTrack = null;
+  if (box) { const c = $('.tvcap', box); if (c) { c.hidden = true; c.firstElementChild.textContent = ''; } }
   if (hls) { try { hls.destroy(); } catch { /* already gone */ } hls = null; }
   video.removeAttribute('src'); try { video.load(); } catch { /* nothing loaded */ }
 }
@@ -874,6 +906,7 @@ function settingsMenu(anchor) {
     tg('auto', 'Skip to the next channel when one fails'),
     { icon: 'hd', label: `Quality: ${{ auto: 'Auto', saver: 'Data saver', best: 'Best' }[prefs.q]}`, fn: () => qualityMenu(anchor) },
     { icon: 'image', label: `Live previews: ${{ wifi: 'Wi-Fi only', always: 'Always', off: 'Off' }[prefs.thumbs]}`, fn: () => openMenu(anchor, [['wifi', 'On Wi-Fi only (recommended)'], ['always', 'Always (uses mobile data)'], ['off', 'Off']].map(([k, n]) => ({ label: n, cur: prefs.thumbs === k, fn: () => { prefs.thumbs = k; saveP(); toast(`Live previews: ${n}`); if (k !== 'off') pumpPeek(); } })), { title: 'Live previews', sub: 'A quick muted look at channels without a guide picture' }) },
+    { icon: 'cc', label: `Captions: ${prefs.cap ? 'on' : 'off'} · size ${{ s: 'small', m: 'medium', l: 'large' }[prefs.capsize || 'm']}`, fn: () => captionSizeMenu(anchor) },
     { icon: 'close', label: 'Clear watch history', fn: clearRecent },
     { icon: 'refresh', label: 'Give failed channels another try', fn: () => { health = {}; LS.set('tvh', health); toast('All channels will be tried again'); S.hooks.refresh(); } },
     { icon: 'globe', label: 'Choose country…', fn: countryDialog },
