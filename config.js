@@ -6,6 +6,9 @@ window.WAVE_CONFIG = {
   ytKeys: [
     "AIzaSyAVR7XRf3TY4sLD0iLFvs3ed0gJGO_dv4I",
     "AIzaSyBCWQXUqx72_xWRzJopY9Hv48lV77gKaAs",
+    "AIzaSyCmwWI1AE45MUnUU7xpODLMUeD-X7CO6jo",
+    "AIzaSyDeVb0lK6jSkES_0Hy1XJHlFot_n7sqX8I",
+    "AIzaSyCdkBYvO-TsLBS3SvshQ9xeGUCnUuXEZEA",
   ],
   // Optional cross-device sync: paste your Firebase web config object here, or leave null.
   firebase: null
