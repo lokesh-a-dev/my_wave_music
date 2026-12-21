@@ -35,13 +35,7 @@ async function cached(k, fn, { days = 3, bg = false } = {}) {
 /* today's usage (Pacific day, like YouTube's own counter) */
 let use = LS.get('ytuse', {});
 const today = () => { const d = ptDay(); if (use.d !== d) use = { d, s: 0, u: 0 }; return use; };
-const count = (ep, key) => {
-  const x = today(); x.u += ep === 'search' ? 100 : 1; if (ep === 'search') x.s++; LS.set('ytuse', x);
-  if (key) { const k = kuse(key); k.u += ep === 'search' ? 100 : 1; if (ep === 'search') k.s++; LS.set('keyuse', ku); }
-};
-/* what this device has spent on each key today (Google gives apps no live meter; a "quota exceeded" reply also tells us the key is full) */
-let ku = LS.get('keyuse', {});
-const kuse = key => { const d = ptDay(); if (ku.d !== d) ku = { d, k: {} }; return (ku.k[key] ||= { s: 0, u: 0 }); };
+const count = ep => { const x = today(); x.u += ep === 'search' ? 100 : 1; if (ep === 'search') x.s++; LS.set('ytuse', x); };
 /** { searches, units, max } for today. */
 export const usage = () => { const x = today(); return { searches: x.s, units: x.u, max: 100 * Math.max(1, KEYS.length) }; };
 export const canBackground = () => { const u = usage(); return u.searches < u.max * 0.35; };
@@ -54,8 +48,7 @@ const ptDay = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/
    everything else separately: a key whose searches are used up still serves videos, playlists and channels, and the next key takes the searches. */
 const spent = LS.get('keyspent2', {});           // 'key|s' (searches) / 'key|a' (all other calls) -> Pacific day it ran out
 const bucket = ep => (ep === 'search' ? 's' : 'a');
-let pinned = LS.get('keypin', '');   // the key you chose to use first (this device)
-const usable = ep => { const l = KEYS.filter(k => spent[k + '|' + bucket(ep)] !== ptDay()); const i = l.findIndex(k => k === pinned); if (i > 0) l.unshift(...l.splice(i, 1)); return l; };
+const usable = ep => KEYS.filter(k => spent[k + '|' + bucket(ep)] !== ptDay());
 const markSpent = (k, ep, all) => { const d = ptDay(); spent[k + '|' + bucket(ep)] = d; if (all) { spent[k + '|s'] = d; spent[k + '|a'] = d; } LS.set('keyspent2', spent); };
 
 async function api(ep, params) {
@@ -66,11 +59,11 @@ async function api(ep, params) {
     try { r = await fetch(`https://www.googleapis.com/youtube/v3/${ep}?` + new URLSearchParams({ ...params, key })); }
     catch { throw new Error('OFFLINE'); }
     const j = await r.json().catch(() => ({}));
-    if (!j.error) { count(ep, key); return j; }
+    if (!j.error) { count(ep); return j; }
     const reason = j.error.errors?.[0]?.reason || '', msg = j.error.message || '';
-    if (/quota|dailyLimit/i.test(reason)) { const k = kuse(key); if (ep === 'search') k.s = Math.max(k.s, 100); else k.u = Math.max(k.u, 10000); LS.set('keyuse', ku); markSpent(key, ep, ep !== 'search'); last = new Error('QUOTA'); continue; }      // search limit (or the whole day) used up: try the next key
+    if (/quota|dailyLimit/i.test(reason)) { markSpent(key, ep, ep !== 'search'); last = new Error('QUOTA'); continue; }      // search limit (or the whole day) used up: try the next key
     if (/rateLimit/i.test(reason)) {                                                                    // Google answers a full daily search cap with 429 rateLimitExceeded
-      if (ep === 'search') { const k = kuse(key); k.s = Math.max(k.s, 100); LS.set('keyuse', ku); markSpent(key, ep, false); }
+      if (ep === 'search') markSpent(key, ep, false);
       last = new Error('QUOTA'); continue;
     }
     if (/keyInvalid|referer|forbidden|accessNotConfigured/i.test(reason) || /api key/i.test(msg)) { markSpent(key, ep, true); last = new Error('BADKEY'); continue; }
@@ -238,49 +231,4 @@ export async function probePlaylist(id) {
   const j = await api('playlistItems', { part: 'contentDetails', playlistId: id, maxResults: 3, fields: 'items/contentDetails/videoId' });
   const ids = (j.items || []).map(i => i.contentDetails?.videoId).filter(Boolean); if (!ids.length) return false;
   const d = await details(ids); return ids.some(v => d[v]?.ok);
-}
-
-/* ---------- key usage panel (profile dialog) ---------- */
-export const SEARCH_MAX = 100, UNITS_MAX = 10000;
-/** One row per key: what this device has used today and whether the key is full. */
-export function keyStats() {
-  const d = ptDay(), first = usable('x')[0] || '', firstS = usable('search')[0] || '';
-  kuse(KEYS[0] || 'x');
-  return KEYS.map((k, i) => {
-    const u = kuse(k), sFull = spent[k + '|s'] === d, aFull = spent[k + '|a'] === d;
-    return { i, id: k.slice(-6), tail: '…' + k.slice(-4), s: Math.min(u.s, SEARCH_MAX), u: Math.min(u.u, UNITS_MAX), sFull, aFull, pinned: k === pinned, current: k === firstS, state: aFull ? 'Used up' : sFull ? 'Search limit reached' : (k === firstS ? 'Active' : 'Ready') };
-  });
-}
-export function pinKey(i) { pinned = KEYS[i] === pinned ? '' : (KEYS[i] || ''); LS.set('keypin', pinned); }
-/** Forget "used up" marks (if you raised a limit, or a mark was wrong). */
-export function resetKeys() { for (const k of Object.keys(spent)) delete spent[k]; LS.set('keyspent2', spent); }
-/** When Google resets the daily limits (midnight Pacific), in your time. */
-export function resetTime() {
-  const now = new Date(), pt = new Date(now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' })), nx = new Date(pt); nx.setHours(24, 0, 0, 0);
-  return new Date(now.getTime() + (nx - pt)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
-
-/** Ask each key where it really stands today (once a day, or when forced). A full key answers at once and costs nothing;
-    a key with room costs 1 unit (videos) + 1 search. Returns true if anything was learned. */
-export async function checkKeys(force) {
-  const d = ptDay(), chk = LS.get('keychk', {}); if (force) for (const k of KEYS) delete chk[k];
-  let learned = false;
-  for (const key of KEYS) {
-    if (chk[key] === d) continue;
-    const call = async (ep, params) => {
-      let r; try { r = await fetch(`https://www.googleapis.com/youtube/v3/${ep}?` + new URLSearchParams({ ...params, key })); } catch { return 'OFFLINE'; }
-      const j = await r.json().catch(() => ({})); if (!j.error) { count(ep, key); return 'ok'; } return j.error.errors?.[0]?.reason || j.error.message || 'error';
-    };
-    const v = await call('videos', { part: 'id', id: 'aaaaaaaaaaa', fields: 'items/id' });
-    if (v === 'OFFLINE') return learned;
-    const k = kuse(key);
-    if (/quota|dailyLimit/i.test(v)) { k.u = UNITS_MAX; markSpent(key, 'videos', true); }
-    else if (/keyInvalid|referer|forbidden|accessNotConfigured|api key/i.test(v)) { markSpent(key, 'videos', true); }
-    else if (v === 'ok') {
-      const sr = await call('search', { part: 'id', type: 'video', maxResults: 1, q: 'music', fields: 'items/id' });
-      if (/quota|rateLimit|dailyLimit/i.test(sr)) { k.s = Math.max(k.s, SEARCH_MAX); markSpent(key, 'search', false); }
-    }
-    LS.set('keyuse', ku); chk[key] = d; LS.set('keychk', chk); learned = true;
-  }
-  return learned;
 }

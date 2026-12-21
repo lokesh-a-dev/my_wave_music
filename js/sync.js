@@ -6,7 +6,6 @@
 import { $, LS, esc, ic } from './util.js';
 import { S, persist } from './state.js';
 import { toast, modal, closeModal, confirmBox } from './ui.js';
-import { keyStats, pinKey, resetKeys, resetTime, checkKeys, SEARCH_MAX, UNITS_MAX } from './api.js';
 
 const GH = 'https://api.github.com', DESC = 'Wave music app sync (private)', FILE = 'wave-sync.json';
 const PREF_KEYS = ['langs', 'weights', 'artists', 'lastpl', 'plsort', 'vchoff', 'vchadd', 'theme', 'autoplay', 'dynamic'];
@@ -92,34 +91,12 @@ function paint(st) {
 }
 
 
-/** The YouTube keys: which one is in use, how much each has used today, and a manual "use this first". */
-function keysHtml() {
-  const rows = keyStats();
-  return `<div class="keyp"><h4>YouTube API keys</h4>
-    <p class="muted small">Wave switches to the next key by itself when one reaches its limit. A key that is already full shows as full; the bars count what this device has used. Limits reset at ${esc(resetTime())}.</p>
-    ${rows.map(r => `<div class="kr ${r.current ? 'cur' : ''} ${r.aFull ? 'full' : ''}">
-      <div class="kh"><b>Key ${r.i + 1}</b><span class="kt">${esc(r.tail)}</span><span class="ks ${r.aFull ? 'bad' : r.sFull ? 'warn' : r.current ? 'good' : ''}">${esc(r.state)}</span><button class="linkb" data-pin="${r.i}">${r.pinned ? 'Using first ✓' : 'Use first'}</button></div>
-      <div class="kb"><span>Searches ${r.s}/${SEARCH_MAX}</span><i><u style="width:${r.s / SEARCH_MAX * 100}%"></u></i></div>
-      <div class="kb"><span>Total ${r.u.toLocaleString()}/${UNITS_MAX.toLocaleString()}</span><i><u class="tot" style="width:${r.u / UNITS_MAX * 100}%"></u></i></div></div>`).join('')}
-    <button class="linkb" data-kcheck>Check keys now</button> · <button class="linkb" data-kreset>Clear "used up" marks</button></div>`;
-}
-function bindKeys(b) {
-  const refresh = () => { const k = $('.keyp', b); if (k) k.outerHTML = keysHtml(); };
-  b.addEventListener('click', async e => {
-    const p = e.target.closest('[data-pin]'); if (p) { pinKey(+p.dataset.pin); refresh(); return; }
-    if (e.target.closest('[data-kreset]')) { resetKeys(); refresh(); return; }
-    if (e.target.closest('[data-kcheck]')) { const k = e.target.closest('[data-kcheck]'); k.textContent = 'Checking…'; await checkKeys(true); refresh(); }
-  });
-  checkKeys().then(l => { if (l) refresh(); });   // learn each key's real state (a key that is already used up answers at once)
-}
-
 /** Set up / manage sync. */
 export function setup() {
   if (cfg?.token) {
     modal(`<h3>Sync is on</h3><p class="muted">Your library syncs through a private gist on GitHub${cfg.login ? ` (<b>${esc(cfg.login)}</b>)` : ''}. Use the same token on your other devices.</p>
       <p class="muted">${cfg.last ? 'Last synced ' + new Date(cfg.last).toLocaleString() : 'Not synced yet'}</p>
-      <div class="btns"><button class="btn sec danger" data-off>Turn off here</button><button class="btn sec" data-x>Close</button><button class="btn" data-now>${ic('refresh')}Sync now</button></div>${keysHtml()}`, b => {
-      bindKeys(b);
+      <div class="btns"><button class="btn sec danger" data-off>Turn off here</button><button class="btn sec" data-x>Close</button><button class="btn" data-now>${ic('refresh')}Sync now</button></div>`, b => {
       $('[data-x]', b).onclick = closeModal;
       $('[data-now]', b).onclick = () => { closeModal(); syncNow(true); };
       $('[data-off]', b).onclick = () => { closeModal(); confirmBox('Turn off sync here?', 'Your library stays on this device and in the gist. The token is removed from this device.', () => { cfg = null; LS.set('gsync', null); paint(); toast('Sync off on this device'); }, 'Turn off'); };
@@ -132,8 +109,7 @@ export function setup() {
     <li>Pick an expiry, tap <b>Generate token</b> and copy it.</li><li>Paste it here. The same token works on all your devices.</li></ol>
     <input id="gstok" type="password" placeholder="ghp_… or github_pat_…" autocomplete="off" spellcheck="false">
     <p class="muted small">The token stays on this device and is only sent to GitHub. It can read and write your gists, nothing else.</p>
-    <div class="btns"><button class="btn sec" data-x>Cancel</button><button class="btn" data-ok>Turn on sync</button></div>${keysHtml()}`, b => {
-    bindKeys(b);
+    <div class="btns"><button class="btn sec" data-x>Cancel</button><button class="btn" data-ok>Turn on sync</button></div>`, b => {
     $('[data-x]', b).onclick = closeModal;
     $('[data-ok]', b).onclick = async () => {
       const token = $('#gstok', b).value.trim(); if (!/^(gh[pousr]_|github_pat_)\w{20,}/.test(token)) return toast('That doesn’t look like a GitHub token');
